@@ -1,8 +1,14 @@
-# Incremental C++20 migration
+# Incremental C++23 migration
 
-**Goal** — Make the 32-bit DLL easier to extend and verify while preserving its
-behaviour, binary interfaces and upstream mergeability. Measure performance work
-separately using the [battle performance plan](battle-performance.md).
+**Goal** — Use modern C++ to make ownership, bounds and engine interfaces
+explicit in the 32-bit DLL. Preserve behaviour, binary interfaces and upstream
+mergeability. Measure performance work separately using the
+[battle performance plan](battle-performance.md).
+
+First validate the C++23 build and tests. Then port the entire DLL 1:1, one
+module at a time. Start modernization only after verifying the complete port.
+This gives us a clean baseline for isolating language and ABI regressions
+from later design changes.
 
 At `e2ff32d`, the DLL has 24 C translation units and one C++17 unit
 (`reshade.cpp`), about 8,200 implementation lines in total. Of 30 headers,
@@ -13,7 +19,7 @@ alone. Change build and test tooling only as needed for mixed-language support.
 ## Invariants for every change
 
 - Keep the i686 llvm-mingw target, optimization and warning settings, custom
-  DLL entry point, export definitions and `-nostdlib` link. Use C++20 with
+  DLL entry point, export definitions and `-nostdlib` link. Use `-std=c++23` with
   `-fno-exceptions -fno-rtti -fno-threadsafe-statics`. Verify the resulting
   DLL imports and startup code. A host test linking the CRT can hide problems.
 - Use guarded `extern "C"` declarations at C boundaries. Preserve x86 calling
@@ -47,10 +53,10 @@ alone. Change build and test tooling only as needed for mixed-language support.
       digest. Preserve that reference separately if adopting a fork digest.
       Require reproducible builds and review before updating any expected hash.
 
-### 1. Make the build bilingual — one owner for shared files
+### 1. Establish mixed C and C++23 builds — one owner for shared files
 
 - [ ] Teach both build scripts to resolve each module to exactly one source.
-      Compile C with clang and C++ with clang++ into separate objects, including
+      Build separate objects with clang for C and clang++ in C++23 mode for C++, including
       test dependencies. Keep the existing DLL link step. Use unique object
       paths per test and mutation because the shell script runs tests in parallel.
 - [ ] Update [sites.py](../tools/sites.py) and the shell script's filtered
@@ -63,10 +69,17 @@ alone. Change build and test tooling only as needed for mixed-language support.
       ReShade C declarations and the direct inclusion of `helper.c` by
       [addon_test.c](../tests/addon_test.c). Plan a C-compatible test seam
       before moving that source to C++.
-- [ ] Verify the unchanged C modules first. Exercise C++20 on the existing
-      ReShade unit separately and check the DLL for new runtime dependencies.
+- [ ] Keep all 24 C modules unchanged. Compile the existing ReShade unit in
+      C++23 mode with the pinned compiler. Verify both production build paths,
+      the full test suite and the DLL's runtime dependencies before the pilot.
+      Check individual library features against the actual DLL link as needed.
 
-### 2. Establish one reference conversion — reviewed pilot
+### 2. Establish the 1:1 porting rules — reviewed pilot
+
+Preserve function boundaries, names, data structures, control flow and resource
+lifetimes. Limit edits to the extension change and fixes required for C++23
+compilation, correct semantics and linkage. Explain any unavoidable deviations.
+Defer RAII conversions, new abstractions, container changes and cleanup to phase 4.
 
 - [ ] Try `src/tilescan.c` first. Keep its algorithm and public interface intact.
       Address C++ diagnostics individually. Check lifetime, aliasing, narrowing,
@@ -78,7 +91,7 @@ alone. Change build and test tooling only as needed for mixed-language support.
       a new ABI, allocator or assembly design, resolve that separately before
       handing out repetitive work.
 
-### 3. Port the remaining modules — one row at a time
+### 3. Complete the 1:1 port — one module at a time
 
 Each name below is a separate task under `src/`. The grouping indicates review
 needs. Inspect each module before assigning it. The pilot plus these 23 names
@@ -99,7 +112,16 @@ mutation edits, or serialize those edits. Reserve ABI decisions, concurrency,
 allocator changes and assembly review for an experienced reviewer. Keep a small
 C boundary where it demonstrably reduces risk. Record why it remains.
 
-### 4. Refactor after equivalence — separate proposals
+**Before modernization**, account for all 24 ports and any documented C
+exceptions. Run the full acceptance checks below, including in-game comparisons
+against phase 0. Record the passing commit, build hashes and results as the
+reference for phase 4. Repeated builds of the same revision should match.
+The C and C++ revisions may produce different machine code.
+
+### 4. Modernize the verified DLL — one design change per commit
+
+Review each subsystem for concrete improvements. For each change, identify the
+invariant it enforces and rerun the affected tests against the phase 3 reference.
 
 - [ ] Introduce typed function bindings and non-owning engine views only for
       verified layouts. Assert `sizeof`, `alignof` and relevant `offsetof` values
@@ -107,15 +129,23 @@ C boundary where it demonstrably reduces risk. Record why it remains.
 - [ ] Use namespaces, `constexpr`, `std::array`, `std::span` and local RAII where
       they clarify ownership or bounds. Check emitted dependencies and avoid
       wrapping game-owned memory in owning types.
+- [ ] Consider `std::to_underlying` for scoped enums at ABI boundaries and
+      `std::expected` for internal operations with distinct failure modes.
+      Preserve existing error codes at C boundaries. With exceptions disabled,
+      check the result before dereferencing and avoid throwing accessors.
 - [ ] Separate engine interfaces from fixes. Consider `core/`, `engine/`,
       `fixes/`, `diagnostics/` and `graphics/` under `src/` only if navigation
       benefits justify upstream merge costs. Update discovery paths first.
+- [ ] Verify the complete modernized DLL against the phase 3 reference using
+      the same acceptance checks. Document deliberate low-level code retained
+      for ABI, runtime or performance reasons.
 
-## Reusable worker brief
+## Reusable worker brief for the 1:1 port
 
 > Port **one named module** following the reviewed pilot. Own its source and
 > explicitly assigned tests only. Report required shared edits to the build
-> owner. Preserve semantics and ABI. Do not tune, reformat unrelated code,
+> owner. Apply only the C++23 compatibility changes described in phase 2.
+> Preserve semantics and ABI. Do not modernize, tune, reformat unrelated code,
 > weaken tests or change release hashes. Stop and report any uncertain ownership,
 > layout, calling convention or synchronization decision. Return the diff summary,
 > commands run, results per build, mutation counts and outstanding risks.
