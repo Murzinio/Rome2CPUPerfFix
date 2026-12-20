@@ -54,17 +54,41 @@ an already ported module does not increment the count.
 
 ### 0. Record the baseline — build owner
 
-- [ ] Record commit, compiler version, environment, DLL hash, PE architecture,
+- [x] Record commit, compiler version, environment, DLL hash, PE architecture,
       entry point, exports, imports and test results. Build twice from clean
       outputs with [build.bat](../build.bat) and compare hashes.
 - [ ] Run [build.sh](../build.sh) with the three local `empire.retail.dll`
       inputs (`GAME`, `BETA`, `GOG`). Check the compiler path, Python dependencies
       and external test fixtures first. Record unavailable checks and pre-existing
       failures. Keep game binaries and local paths out of commits.
-- [ ] Resolve the fork's checksum policy before accepting a changed DLL.
+      **Blocked 2026-12-20: no local `empire.retail.dll` fixtures on the build
+      machine** (searched the usual `gamebins` locations and the Steam folder;
+      none present, and game binaries are not downloaded). `sh build.sh` stops at
+      "the three empire.retail.dll files are needed" and `tools/sites.py --check`
+      at the missing file, so every fixture-dependent check (fix tests on the
+      three builds, broken-copy runs, loader tests, the contract check, late /
+      normal starts) is unverified here.
+- [x] Resolve the fork's checksum policy before accepting a changed DLL.
       [CI](../.github/workflows/build.yml) compares against the upstream release
       digest. Preserve that reference separately if adopting a fork digest.
       Require reproducible builds and review before updating any expected hash.
+
+**Evidence (2026-12-20, commit `0b1dd16`)** — llvm-mingw 20261006 UCRT x86_64
+(clang 23.1.3, i686 target), downloaded from the CI-pinned release URL with its
+pinned SHA-256 verified, kept outside the repo; Windows, Git Bash, PowerShell
+7.7.1, Python 3.15.3 + capstone 5.0.7. Two clean `build.bat` runs (reshade.cpp
+still at `-std=c++17`) produced byte-identical DLLs, SHA-256
+`670cdbd08d56d095f28db49b51fc23cc1a6cdb00f0261ce2e5ac7bc8ea9c47ea`, exactly the
+released digest in [dinput8.dll.sha256](../dinput8.dll.sha256): the build is
+reproducible and matches upstream, so no fork digest is adopted and the CI
+check is preserved unchanged. PE: COFF-i386, image base `0x10000000`, fixed
+timestamp, entry point RVA `0x1EB0` = `DllMain@12` (custom entry, `-nostdlib`),
+9 exports as in `src/dinput8.def` (six dinput8 + `fgb_motion_vectors`,
+`fgb_state`, `fgb_d3d11_original`), imports only `ntdll.dll`, `KERNEL32.dll`,
+`USER32.dll`, `ADVAPI32.dll`, `GDI32.dll` — no C runtime DLL. Also measured for
+phase 1: `src/reshade.cpp` compiles to a byte-identical object under `-std=c++17`
+and `-std=c++23` with this compiler, so the C++23 switch alone does not change
+the DLL digest.
 
 ### 1. Establish mixed C and C++23 builds — one owner for shared files
 
