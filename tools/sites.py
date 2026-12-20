@@ -7,12 +7,38 @@
 # file (equal outside relocated addresses and rel32 call / jump operands, relocations at the same places) and must be
 # there exactly once; the targets of its rel32 calls / jumps must be the same code too (32 bytes of whole instructions,
 # one level deep). A build where it is not found gets 0, 0: that build does not get what uses it.
+#
+# STEAM_ONLY=1 (opt-in development validation on the Steam build only): loads only the Steam file, verifies each //@
+# line's Steam rva, hash and length against the committed header (which keeps its beta and GOG columns untouched) and
+# writes nothing. Fails on a wrong Steam fixture, a site missing from the header, a site in the header but not in the
+# source, or any drift in the Steam column. Never regenerates or drops non-Steam columns in this mode.
 import os, sys, glob, re
 from gamefile import Image, STEAM, BETA, GOG, STAMPS, BASE, find, same_code, capstone
 
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../src")
-s, others = Image(STEAM), [("beta", Image(BETA)), ("GOG", Image(GOG))]
-assert (s.stamp, others[0][1].stamp, others[1][1].stamp) == STAMPS, "not Rome II's Steam 69CE2041 / beta 6AB978BD / GOG 6A564E92 files"
+STEAM_ONLY = os.environ.get("STEAM_ONLY") == "1"
+
+if STEAM_ONLY:
+    s = Image(STEAM)
+    assert s.stamp == STAMPS[0], "STEAM_ONLY: %s is not Rome II's Steam 69CE2041 file (stamp 0x%08X)" % (STEAM, s.stamp)
+    others = []
+else:
+    s, others = Image(STEAM), [("beta", Image(BETA)), ("GOG", Image(GOG))]
+    assert (s.stamp, others[0][1].stamp, others[1][1].stamp) == STAMPS, "not Rome II's Steam 69CE2041 / beta 6AB978BD / GOG 6A564E92 files"
+
+
+def committed_steam_sites(path):
+    """The Steam column of a committed .sites.h: {name: (rva, hash, len, name)}. STEAM_ONLY mode only."""
+    out = {}
+    if not os.path.exists(path):
+        return out
+    for line in open(path, encoding="utf-8"):
+        m = re.match(r"static struct site S_(\w+) = \{\{0x([0-9A-Fa-f]+), 0x[0-9A-Fa-f]+, 0x[0-9A-Fa-f]+\}, "
+                     r"\{0x([0-9A-Fa-f]+), 0x[0-9A-Fa-f]+, 0x[0-9A-Fa-f]+\}, 0x([0-9A-Fa-f]+), "
+                     r'"(\w+)", 0\};', line)
+        if m:
+            out[m.group(1)] = (int(m.group(2), 16), int(m.group(3), 16), int(m.group(4), 16), m.group(5))
+    return out
 
 
 def targets(img, rva, n):
@@ -32,8 +58,42 @@ def same_targets(g, rva, other, n):
 check = "--check" in sys.argv
 files = [a for a in sys.argv[1:] if a != "--check"] or sorted(
     glob.glob(os.path.join(SRC, "*.c")) + glob.glob(os.path.join(SRC, "*.cpp")))
+
+if STEAM_ONLY and not check:
+    sys.exit("sites.py: STEAM_ONLY=1 never writes headers; pass --check to verify against the committed tables")
+
 total, missing = 0, {"beta": 0, "GOG": 0}
 for path in files:
+    if STEAM_ONLY:
+        # Verify the //@ lines' Steam rva, hash and length against the committed header; write nothing.
+        out = os.path.splitext(path)[0] + ".sites.h"   # the same header name for a .c and a .cpp source
+        committed = committed_steam_sites(out)
+        seen = {}
+        for line in open(path, encoding="utf-8"):
+            f = re.match(r"\s*//@\s+(\w+)\s+0x([0-9A-Fa-f]+)\s+0x([0-9A-Fa-f]+)", line)
+            if not f: continue
+            name, rva, n = f.group(1), int(f.group(2), 16), int(f.group(3), 16)
+            s.insns(rva, n)                               # raises when the stretch is not whole instructions
+            seen[name] = (rva, s.fnv(rva, n), n)
+        if not seen and not committed:
+            continue                                       # no //@ lines and no header: nothing to verify
+        for name, (rva, h, n) in seen.items():
+            if name not in committed:
+                sys.exit("sites.py: %s: site %s (+0x%X) is in the //@ lines but not in the committed header"
+                         % (out, name, rva))
+            crva, chash, clen, cname = committed[name]
+            if (crva, chash, clen, cname) != (rva, h, n, name):
+                sys.exit("sites.py: %s: site %s drifted: header has rva=0x%X hash=0x%08X len=0x%X, "
+                         "the Steam file gives rva=0x%X hash=0x%08X len=0x%X"
+                         % (out, name, crva, chash, clen, rva, h, n))
+        for name in committed:
+            if name not in seen:
+                sys.exit("sites.py: %s: site %s is in the committed header but not in the //@ lines of %s"
+                         % (out, name, path))
+        total += len(seen)
+        print("sites.py: %s: %d sites verified against the Steam file (STEAM_ONLY)"
+              % (os.path.basename(out), len(seen)))
+        continue
     rows = []
     for line in open(path, encoding="utf-8"):
         f = re.match(r"\s*//@\s+(\w+)\s+0x([0-9A-Fa-f]+)\s+0x([0-9A-Fa-f]+)", line)
@@ -63,4 +123,7 @@ for path in files:
     else:
         open(out, "w", encoding="utf-8", newline="\n").write(text)
     total += len(rows)
-print("sites.py: %d stretches of game code, %d with no beta address, %d with no GOG address" % (total, missing["beta"], missing["GOG"]))
+if STEAM_ONLY:
+    print("sites.py: %d stretches of game code verified against the Steam file (STEAM_ONLY; beta/GOG columns untouched)" % total)
+else:
+    print("sites.py: %d stretches of game code, %d with no beta address, %d with no GOG address" % (total, missing["beta"], missing["GOG"]))

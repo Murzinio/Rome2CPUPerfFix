@@ -55,7 +55,7 @@ for mode, gamedll, base in (("mapped", game, None), ("ini", game, None), ("norma
 a, b = open(old, "rb").read(), open(new, "rb").read()
 mark = lambda d: re.search(rb"Rome2CPUPerfFix-version:(\d+)", d[:2 << 20])
 check(mark(a) and mark(b) and int(mark(b).group(1)) >= int(mark(a).group(1)), "the version marker in the DLL's first 2 MB")
-objdump = "C:/Tools/llvm-mingw-20261006-ucrt-x86_64/bin/llvm-objdump.exe"
+objdump = os.environ.get("OBJDUMP") or os.path.join(os.path.dirname(os.environ.get("CC") or "C:/Tools/llvm-mingw-20261006-ucrt-x86_64/bin/i686-w64-mingw32-clang.exe"), "llvm-objdump.exe")
 exports = lambda p: set(re.findall(r"^\s+\d+\s+0x[0-9a-f]+\s+(\w+)$", subprocess.run([objdump, "-p", p], capture_output=True, text=True).stdout, re.M))
 check(exports(old) <= exports(new), "an export of the old DLL is missing: %s" % sorted(exports(old) - exports(new)))
 print("contract: marker %s, exports old %d new %d (%s)" % (mark(b).group(0).decode() if mark(b) else "none", len(exports(old)), len(exports(new)),

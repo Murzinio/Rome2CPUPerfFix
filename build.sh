@@ -2,16 +2,20 @@
 # Rome II engine fix, rebuilt on the Attila 7.7 design. One script: the address tables, every test on the three game
 # files (Steam 69CE2041, beta 6AB978BD, GOG 6A564E92), every broken copy (a fix with one line changed, which its test
 # must catch), then the DLL. usage: sh build.sh     QUICK=1: without the broken copies     ONLY="sort frame": just those
+# STEAM_ONLY=1: opt-in development validation on the Steam build only (needs only GAME=; skips the beta and GOG
+# fixtures, their test runs and loader modes; sites.py verifies the Steam column against the committed headers and
+# writes nothing). The default remains the strict three-build run; three-build validation is deferred to release.
 set -e
 cd "$(dirname "$0")"
 BIN=${BIN:-/c/Tools/llvm-mingw-20261006-ucrt-x86_64/bin}   # the pinned llvm-mingw; override BIN to use another copy of the same release
 CC=$BIN/i686-w64-mingw32-clang
 CXX=$BIN/i686-w64-mingw32-clang++
 BINS=../../gamebins
+STEAM_ONLY=${STEAM_ONLY:-0}
 GAME=${GAME:-$BINS/69CE2041/empire.retail.dll}   # = the Steam game folder's file (checked by cmp below when it is there)
 BETA=${BETA:-$BINS/6AB978BD/empire.retail.dll}
 GOG=${GOG:-$BINS/6A564E92/empire.retail.dll}
-export GAME BETA GOG
+export GAME BETA GOG STEAM_ONLY
 CFLAGS="-O2 -Wall -Wextra -Werror -Isrc -Ithird_party"
 TFLAGS="-mwindows"   # test programs are windowless: on this PC Windows Terminal opens a window for every console program started
 CXXFLAGS="-std=c++23 -fno-exceptions -fno-rtti -fno-threadsafe-statics"   # the mode every C++ source is built in (DLL and tests)
@@ -41,7 +45,14 @@ compile() {
     esac
 }
 mkdir -p build
-[ -f "$GAME" ] && [ -f "$BETA" ] && [ -f "$GOG" ] || { echo "the three empire.retail.dll files are needed (GAME=, BETA=, GOG=)"; exit 1; }
+if [ "$STEAM_ONLY" = 1 ]; then
+    [ -f "$GAME" ] || { echo "STEAM_ONLY=1: the Steam empire.retail.dll is needed (GAME=)"; exit 1; }
+    # Reject a wrong fixture: the Steam file must carry the 69CE2041 timestamp.
+    stamp=$(python -c "import struct,sys; d=open(sys.argv[1],'rb').read(); pe=struct.unpack_from('<I',d,0x3C)[0]; print('%08X'%struct.unpack_from('<I',d,pe+8)[0])" "$GAME")
+    [ "$stamp" = 69CE2041 ] || { echo "STEAM_ONLY=1: $GAME has timestamp $stamp, not Steam 69CE2041"; exit 1; }
+else
+    [ -f "$GAME" ] && [ -f "$BETA" ] && [ -f "$GOG" ] || { echo "the three empire.retail.dll files are needed (GAME=, BETA=, GOG=)"; exit 1; }
+fi
 export STEAMDIR="${STEAMDIR:-E:/SteamLibrary/steamapps/common/Total War Rome II}"
 [ ! -f "$STEAMDIR/empire.retail.dll" ] || cmp -s "$STEAMDIR/empire.retail.dll" "$GAME" || echo "NOTE: the Steam game's empire.retail.dll is not $GAME (a game update?)"
 
@@ -82,7 +93,8 @@ t() {
     else
         "$CC" $CFLAGS $TFLAGS -static -o "build/${name}_test.exe" $objs $libs
     fi
-    for g in "$GAME" "$BETA" "$GOG"; do
+    if [ "$STEAM_ONLY" = 1 ]; then set -- "$GAME"; else set -- "$GAME" "$BETA" "$GOG"; fi
+    for g in "$@"; do
         timeout 300 "./build/${name}_test.exe" "$g" > "build/${name}_test.log" 2>&1 || { cat "build/${name}_test.log"; echo "FAILED: $name test on $g"; exit 1; }
     done
     tail -1 "build/${name}_test.log"
@@ -413,8 +425,10 @@ if want dll; then
     }
     rm -rf build/run
     loader mapped build/run/steam "$GAME"
-    loader mapped build/run/beta "$BETA"
-    loader mapped build/run/gog "$GOG"
+    if [ "$STEAM_ONLY" != 1 ]; then
+        loader mapped build/run/beta "$BETA"
+        loader mapped build/run/gog "$GOG"
+    fi
     loader ini build/run/ini "$GAME"
     loader again build/run/ini "$GAME"
     if [ -f "$STEAMDIR/empire.retail.dll" ]; then
@@ -430,7 +444,11 @@ if want dll; then
         done
         # the contract with the released 2.4: the same starts with both; STATUS block, a new rome2fix.ini's settings,
         # version marker and exports must agree
-        python tools/contract.py $OLD build/dll/dinput8.dll build/loader_test.exe build/run "$GAME" build/gamecopy
+        if [ -f "$OLD" ]; then
+            OBJDUMP="$(cygpath -m "$BIN/llvm-objdump.exe")" python tools/contract.py "$OLD" build/dll/dinput8.dll build/loader_test.exe build/run "$GAME" build/gamecopy
+        else
+            echo "NOT RUN: the contract (the released 2.4 DLL is not at $OLD)"
+        fi
     else
         echo "NOT RUN: late / normal starts and the contract (no Steam game folder at $STEAMDIR)"
     fi

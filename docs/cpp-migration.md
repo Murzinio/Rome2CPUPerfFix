@@ -61,13 +61,11 @@ an already ported module does not increment the count.
       inputs (`GAME`, `BETA`, `GOG`). Check the compiler path, Python dependencies
       and external test fixtures first. Record unavailable checks and pre-existing
       failures. Keep game binaries and local paths out of commits.
-      **Blocked 2026-12-20: no local `empire.retail.dll` fixtures on the build
-      machine** (searched the usual `gamebins` locations and the Steam folder;
-      none present, and game binaries are not downloaded). `sh build.sh` stops at
-      "the three empire.retail.dll files are needed" and `tools/sites.py --check`
-      at the missing file, so every fixture-dependent check (fix tests on the
-      three builds, broken-copy runs, loader tests, the contract check, late /
-      normal starts) is unverified here.
+      **Partially verified 2026-12-20 on Steam via opt-in `STEAM_ONLY=1`**
+      (see evidence below). The strict three-build run remains deferred to
+      release: no local beta 6AB978BD or GOG 6A564E92 fixtures on this machine,
+      and game binaries are not downloaded. The default (no `STEAM_ONLY`) path
+      still stops at "the three empire.retail.dll files are needed".
 - [x] Resolve the fork's checksum policy before accepting a changed DLL.
       [CI](../.github/workflows/build.yml) compares against the upstream release
       digest. Preserve that reference separately if adopting a fork digest.
@@ -90,6 +88,42 @@ phase 1: `src/reshade.cpp` compiles to a byte-identical object under `-std=c++17
 and `-std=c++23` with this compiler, so the C++23 switch alone does not change
 the DLL digest.
 
+**Evidence (2026-12-20, Steam validation via opt-in `STEAM_ONLY=1`)** — the
+Steam game folder's `empire.retail.dll` (timestamp `0x69CE2041`, verified)
+was used as the sole fixture. `tools/sites.py` gained a `STEAM_ONLY=1` mode
+that loads only the Steam file and verifies each `//@` line's Steam rva, hash
+and length against the committed headers (107 sites across 17 headers, all
+matching; beta/GOG columns never touched, nothing written). `build.sh` gained
+the same opt-in: it requires only `GAME=`, rejects a non-69CE2041 timestamp,
+runs each test once on the Steam file, skips the beta/GOG loader modes, and
+leaves the default strict three-build path unchanged. Negative guards verified:
+wrong-timestamp fixture rejected, header drift detected, site missing from
+extra header detected, `STEAM_ONLY=1` without `--check` refuses to write.
+
+Full suite inside the shared test lock (2026-12-20 21:09–21:14): **21 of 22
+tests passed** on the Steam file. Two pre-existing failures, neither caused by
+the `STEAM_ONLY` changes: (1) `panel` — 39 WARP frame-hash mismatches
+(`D3D_DRIVER_TYPE_WARP` output differs on this machine from the hardcoded
+"proved one" hashes); (2) `helper` mutation 15 NOT CAUGHT — the mutation
+removes a check in `fgb_fallback_present` (`src/helper.c:967`) that
+`tests/helper_test.c` never exercises (pre-existing coverage gap). Mutation
+totals: 172 of 188 `broken` lines caught, 1 not caught (helper 15), 15 not run
+(panel test failed first); all 24 `addon_broken.py` cases caught.
+
+DLL + loader + contract run (`ONLY=dll STEAM_ONLY=1`, inside the lock,
+21:17:34–21:17:45): **all five loader modes passed** (mapped, ini, again,
+late, normal). Contract with the released 2.4 DLL (SHA-256 `1bbaf0b2…`,
+downloaded from the official upstream release, version marker 24, kept outside
+the repo at the `OLD` path): STATUS blocks match in all three modes (mapped:
+all 8 fixes on; ini: 6 of 8; normal: all 8 on), version marker 25 ≥ 24, all
+five old exports present in the new DLL (nine total). `tools/contract.py`'s
+hardcoded objdump path was fixed to derive from `CC`/`OBJDUMP`. Both production
+build paths produce the released SHA-256
+`670cdbd08d56d095f28db49b51fc23cc1a6cdb00f0261ce2e5ac7bc8ea9c47ea`:
+`build.bat` and the `build.sh` DLL step agree byte-for-byte. PE verified:
+entry RVA `0x1EB0`, image base `0x10000000`, imports only ntdll / KERNEL32 /
+USER32 / ADVAPI32 / GDI32 (no CRT).
+
 ### 1. Establish mixed C and C++23 builds — one owner for shared files
 
 - [x] Teach both build scripts to resolve each module to exactly one source.
@@ -99,13 +133,19 @@ the DLL digest.
 - [x] Update [sites.py](../tools/sites.py) and the shell script's filtered
       checks to discover both extensions and derive the same header names.
       Compare site counts, names, addresses, hashes and lengths to baseline.
-      **Blocked:** the comparison run itself needs the game files (see below);
-      the derivation change was verified equivalent for all 24 existing sources instead.
+      **Verified 2026-12-20 on Steam via `STEAM_ONLY=1`:** 107 sites across 17
+      headers match the committed tables exactly (names, Steam RVAs, hashes,
+      lengths). The three-build comparison remains deferred to release (no local
+      beta/GOG fixtures); the derivation change was also verified equivalent for
+      all 24 existing sources.
 - [x] Preserve the source language of each deliberately broken copy. A mutation
       must change the intended line, compile, run and fail its behavioural check.
       A failed compilation does not count as a caught mutation.
-      **Blocked:** the "run and fail" half needs the game files; the change-the-line,
-      compile and link halves were verified for all 188 mutations.
+      **Verified 2026-12-20 on Steam:** 172 of 188 `broken` mutations caught
+      behaviourally; helper mutation 15 NOT CAUGHT (pre-existing test coverage
+      gap in `fgb_fallback_present`); 15 panel mutations not run (panel test
+      fails on this machine's WARP output). All 24 addon cases caught. The
+      three-build mutation run remains deferred to release.
 - [x] Make shared headers usable from both languages. Account for the existing
       ReShade C declarations and the direct inclusion of `helper.c` by
       [addon_test.c](../tests/addon_test.c). Plan a C-compatible test seam
@@ -114,8 +154,13 @@ the DLL digest.
       C++23 mode with the pinned compiler. Verify both production build paths,
       the full test suite and the DLL's runtime dependencies before the pilot.
       Check individual library features against the actual DLL link as needed.
-      **Blocked:** the full test suite and the build.sh DLL path need the game
-      files; everything else in this item is verified (see below).
+      **Partially verified 2026-12-20 on Steam via `STEAM_ONLY=1`:** all 24 C
+      modules unchanged (no source edits); ReShade compiles at `-std=c++23`;
+      both production build paths (`build.bat` and `build.sh` DLL step) produce
+      the released SHA-256 `670cdbd…`; DLL imports verified (no CRT). The full
+      test suite on Steam: 21/22 passed — `panel` fails on this machine's WARP
+      output (pre-existing) and `helper` mutation 15 is not caught (pre-existing
+      coverage gap). Three-build suite run remains deferred to release.
 
 **Evidence (2026-12-20, on top of the phase 0 baseline `3fe18d7`)** —
 

@@ -9,8 +9,8 @@ startup and that patches the engine in memory. No game files are changed.
 
 | Phase | Status | Completion criteria |
 |---|---|---|
-| 0 · Baseline | 🟧 Blocked (no local game fixtures) | Reproduce the original DLL and record test results |
-| 1 · Build infrastructure | 🟧 Blocked (build.sh test run needs the game fixtures) | Verify mixed C/C++23 builds and mutation tests |
+| 0 · Baseline | 🟧 Blocked (Steam-only run done; three-build deferred to release; panel WARP failure) | Reproduce the original DLL and record test results |
+| 1 · Build infrastructure | 🟧 Blocked (Steam-only run done; helper mutation 15 not caught; three-build deferred) | Verify mixed C/C++23 builds and mutation tests |
 | 2 · Pilot | ⬜ Pending | Port `tilescan` 1:1 and catch all five mutations |
 | 3 · Full 1:1 port | ⬜ Pending | Account for all 24 modules and verify behaviour in game |
 | 4 · Modernization | ⬜ Pending | Apply modern C++ where useful and recheck against the verified port |
@@ -131,6 +131,12 @@ broken and checks that its test fails on each, and finally builds the DLL and lo
 DLL mapped, and the Steam game DLL started from a private copy). The tests run the game's own code next to the
 replacements and compare the results. They need your copies of the game's `empire.retail.dll` (not included here;
 `GAME=`, `BETA=`, `GOG=` give their paths).
+
+For development on a machine with only the Steam build, `STEAM_ONLY=1 sh build.sh` (with `GAME=` pointing at the
+Steam `empire.retail.dll`) runs the same checks against the Steam file only: `tools/sites.py` verifies the Steam
+column of each committed site table without writing anything, every test and broken copy runs once on the Steam
+file, and the beta / GOG fixture checks and loader modes are skipped. The default remains the strict three-build
+run; three-build validation is deferred to release.
 
 ## License
 
