@@ -106,11 +106,11 @@ for incremental gains over the existing mod.
 
 ## Architecture questions to resolve
 
-Use public evidence and non-confidential recollections as leads. Verify each
-answer against the Rome II build under test.
+Use public documentation and profiling data to form hypotheses. Verify each
+against the Rome II build under test.
 
-- Which Warscape generation do the recollections describe? Which later changes
-  addressed bottlenecks that may still exist in Rome II?
+- Which optimizations in later Warscape games could address bottlenecks
+  measured in Rome II?
 - How are responsibilities split between units, formations and soldiers?
 - Which phases already dispatch jobs, and where must workers synchronize?
 - Which systems dominated large-battle profiles? Do named profiling scopes or
