@@ -121,7 +121,7 @@ static int watched(const wchar_t *q, unsigned len) {
                        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
     if (w->h == INVALID_HANDLE_VALUE) return 0;
     memset(&w->io, 0, sizeof w->io);
-    w->dir = (struct name){0, len, HeapAlloc(GetProcessHeap(), 0, len * sizeof *q)};
+    w->dir = (struct name){0, len, static_cast<wchar_t *>(HeapAlloc(GetProcessHeap(), 0, len * sizeof *q))};
     if (w->dir.text && CreateIoCompletionPort(w->h, g_port, 0, 0) &&
         ReadDirectoryChangesW(w->h, &w->none, 0, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME, NULL, &w->io, NULL)) {
         memcpy(w->dir.text, q, len * sizeof *q);
@@ -153,13 +153,13 @@ static void learn(const wchar_t *q, unsigned n, DWORD err) {
     for (unsigned i = 0; i < m; i++) hash = (hash ^ q[i]) * 0x01000193u;
     AcquireSRWLockExclusive(&g_lock);
     if (changed()) forget();
-    if (!g_missing && (g_missing = VirtualAlloc(NULL, NAMES * sizeof *g_missing + WATCHES * sizeof *g_watch, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)))
+    if (!g_missing && (g_missing = static_cast<decltype(g_missing)>(VirtualAlloc(NULL, NAMES * sizeof *g_missing + WATCHES * sizeof *g_watch, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE))))
         g_watch = (struct watch *)(g_missing + NAMES);
     if (!g_drive[drive]) g_drive[drive] = GetDriveTypeW(part(q, 2, p)) == DRIVE_REMOTE ? 2 : 1;
     if (!g_port && (g_port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 0))) g_deaf = WaitForSingleObject(g_port, 0) != WAIT_TIMEOUT;
     int ok = g_port && !g_deaf && g_missing && g_drive[drive] == 1 && g_names < NAMES / 2 && !missing(hash, q, m);
     for (unsigned j = 0; ok && j <= k; j++) ok = watched(q, sep[j]);   // from the drive down: each is opened under the watch on its parent
-    wchar_t *text = ok ? HeapAlloc(GetProcessHeap(), 0, m * sizeof *q) : NULL;
+    wchar_t *text = ok ? static_cast<wchar_t *>(HeapAlloc(GetProcessHeap(), 0, m * sizeof *q)) : NULL;
     if (text && win_attributes(part(q, m, p)) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND && !changed()) {
         unsigned i = hash & (NAMES - 1);
         while (g_missing[i].text) i = (i + 1) & (NAMES - 1);
@@ -197,10 +197,11 @@ static HANDLE WINAPI my_CreateFileW(LPCWSTR path, DWORD access, DWORD share, LPS
     return h;
 }
 
-int attrcache_install(void) {
-    void *check = import_hook("GetFileAttributesW", my_GetFileAttributesW), *open_ = check ? import_hook("CreateFileW", my_CreateFileW) : NULL;
+extern "C" int attrcache_install(void) {
+    decltype(win_attributes) check = reinterpret_cast<decltype(win_attributes)>(import_hook("GetFileAttributesW", reinterpret_cast<void *>(my_GetFileAttributesW)));
+    decltype(win_open) open_ = check ? reinterpret_cast<decltype(win_open)>(import_hook("CreateFileW", reinterpret_cast<void *>(my_CreateFileW))) : NULL;
     if (!open_) {   // both or none
-        if (check) import_hook("GetFileAttributesW", check);
+        if (check) import_hook("GetFileAttributesW", reinterpret_cast<void *>(check));
         return say("attribute cache: import %s not found - not installed", check ? "CreateFileW" : "GetFileAttributesW"), 0;
     }
     win_attributes = check, win_open = open_;
