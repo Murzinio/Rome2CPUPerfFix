@@ -973,3 +973,21 @@ HRESULT fgb_fallback_present(UINT sync) {
     }
     return g_fb_present(g_fb_sc, sync, 0);
 }
+
+#ifdef HELPER_TEST
+/* test-only seam: seed the cached Present callback and the watched bytes so the
+ * g_fb_watch re-detection path (helper mutation 15: the watch check removed) can
+ * be driven deterministically without writing to real DXGI and without assuming
+ * any overlay. The watch bytes are copied into static storage. */
+void fgb_test_fallback_seed(HRESULT(STDMETHODCALLTYPE *present)(IDXGISwapChain *, UINT, UINT),
+                            const uint8_t *watch, unsigned n) {
+    g_fb_present = present;
+    if (watch && n == 5) {
+        static uint8_t s_watch[5];
+        memcpy(s_watch, watch, 5);
+        g_fb_watch = s_watch;
+    } else {
+        g_fb_watch = (uint8_t *)watch;
+    }
+}
+#endif

@@ -79,13 +79,15 @@ t() {
     want "$1" || return 0
     name=$1; shift
     dir="build/obj/$name"; mkdir -p "$dir"
-    ANY_CXX=0; objs=; libs=
+    ANY_CXX=0; objs=; libs=; defs=
+    case "$name" in helper) defs="$defs -DHELPER_TEST";; esac
     for a in "tests/${name}_test.c" "$@" src/base.c; do
         case "$a" in
         -l*) libs="$libs $a";;
+        -D*) defs="$defs $a";;
         *)   s=$(src1 "$a") || exit 1
              o="$dir/$(printf '%s' "$s" | sed 's|[/.]|_|g').o"
-             if compile "$o" "$s"; then objs="$objs $o"; else exit 1; fi;;
+             if compile "$o" "$s" $defs; then objs="$objs $o"; else exit 1; fi;;
         esac
     done
     if [ "$ANY_CXX" = 1 ]; then
@@ -110,13 +112,15 @@ broken() {
     sed "$script" "$src" > "$copy"
     cmp -s "$src" "$copy" && { echo "broken copy $name $n: the line to change is not in $src"; exit 1; }
     dir="build/obj/broken_${name}_$n"; mkdir -p "$dir"
-    ANY_CXX=0; objs=; libs=
+    ANY_CXX=0; objs=; libs=; defs=
+    case "$name" in helper) defs="$defs -DHELPER_TEST";; esac
     for a in "tests/${name}_test.c" "$copy" "$@" src/base.c; do
         case "$a" in
         -l*) libs="$libs $a";;
+        -D*) defs="$defs $a";;
         *)   if [ "$a" = "$copy" ]; then s=$copy; else s=$(src1 "$a") || exit 1; fi   # the generated copy is used directly; src1 checks real sources only
              o="$dir/$(printf '%s' "$s" | sed 's|[/.]|_|g').o"
-             if compile "$o" "$s" -w; then objs="$objs $o"; else exit 1; fi;;
+             if compile "$o" "$s" $defs -w; then objs="$objs $o"; else exit 1; fi;;
         esac
     done
     if [ "$ANY_CXX" = 1 ]; then

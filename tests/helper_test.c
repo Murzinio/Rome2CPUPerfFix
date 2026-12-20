@@ -916,6 +916,14 @@ static void write_code(void *at, const void *b, unsigned n) {
     VirtualProtect(at, n, old, &old);
     FlushInstructionCache(GetCurrentProcess(), at, n);
 }
+
+#ifdef HELPER_TEST
+/* test-only seam defined in src/helper.c: seeds the cached Present callback and
+ * the watched bytes for the g_fb_watch re-detection regression (mutation 15). */
+void fgb_test_fallback_seed(HRESULT(STDMETHODCALLTYPE *present)(IDXGISwapChain *, UINT, UINT),
+                            const uint8_t *watch, unsigned n);
+#endif
+
 // the adapter's description as an NVIDIA RTX card's (the test's only way onto that branch on WARP)
 static HRESULT(STDMETHODCALLTYPE *g_real_desc)(IDXGIAdapter *, DXGI_ADAPTER_DESC *);
 static HRESULT STDMETHODCALLTYPE nv_desc(IDXGIAdapter *a, DXGI_ADAPTER_DESC *d) {
@@ -1320,6 +1328,25 @@ int main(int argc, char **argv) {
             hr = fgb_fallback_present(1);
             CHECK(SUCCEEDED(hr) && g_fake_presents == 1, "the fallback's Present through a jump put over DXGI's later (0x%08lx, %d)", (unsigned long)hr, g_fake_presents);
             write_code(pfn, psaved, 5), write_code(pslot, &preal, 4);
+#ifdef HELPER_TEST
+            // ---- regression: the g_fb_watch re-detection path (helper mutation 15).
+            // Seed a safe fake cached callback and watched synthetic bytes matching the
+            // hot-patch start, then change the watched bytes (a jump put over Present
+            // later) and require fgb_fallback_present to re-resolve instead of reusing
+            // the cached callback. No real DXGI is written and no overlay is assumed.
+            {
+                uint8_t hot[5] = {0x8B, 0xFF, 0x55, 0x8B, 0xEC};
+                fgb_test_fallback_seed(fake_present, hot, 5);
+                int before = g_fake_presents;
+                fgb_fallback_present(0);
+                CHECK(g_fake_presents == before + 1, "seeded cached Present is used (calls %d -> %d)", before, g_fake_presents);
+                uint8_t jumped[5] = {0xE9, 0, 0, 0, 0};
+                fgb_test_fallback_seed(fake_present, jumped, 5);
+                before = g_fake_presents;
+                fgb_fallback_present(0);
+                CHECK(g_fake_presents == before, "watch re-resolves when watched bytes change (calls stay %d)", before);
+            }
+#endif
         }
         CHECK(fgb_fallback_frame((ID3D11Resource *)BB) == sc, "the same swap chain the next frame");
         // a jump that cannot be gone past: the hooked function is called (and here fails), logged; again 120 frames later
