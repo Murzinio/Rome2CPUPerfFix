@@ -27,7 +27,7 @@ static int next_plugin(const wchar_t *pattern, wchar_t *name) {
 }
 
 // Nothing is logged when there is no plugins folder or no DLL in it.
-void plugins_load(void) {
+extern "C" void plugins_load(void) {
     wchar_t pattern[MAX_PATH], path[MAX_PATH], name[MAX_PATH] = L"";
     char shown[MAX_PATH * 3];   // the name in the log, as UTF-8
     int ok = 0, n = 0, len = _snwprintf(pattern, MAX_PATH, L"%ls\\plugins\\*.dll", g_dir);
