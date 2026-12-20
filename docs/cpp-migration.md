@@ -39,6 +39,19 @@ alone. Change build and test tooling only as needed for mixed-language support.
 
 ## Work order
 
+### Updating the [README tracker](../README.md#c23-migration-progress)
+
+Update the tracker in the same commit that closes each phase, even when one
+worker handles several phases. Mark the current row 🟦 In progress when work
+starts. After its checks pass, mark it ✅ Verified, increment the phase count
+and mark the next row 🔜 Next. If a required check cannot run, use 🟧 Blocked
+and name the missing check. Leave future phases ⬜ Pending.
+
+Record the checks and results under the relevant phase here. Update the module
+count after each verified 1:1 port, including the pilot. Exclude the existing
+ReShade C++ unit and document any retained C modules separately. Modernizing
+an already ported module does not increment the count.
+
 ### 0. Record the baseline — build owner
 
 - [ ] Record commit, compiler version, environment, DLL hash, PE architecture,

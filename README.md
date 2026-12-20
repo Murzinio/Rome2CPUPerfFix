@@ -3,6 +3,20 @@
 Source code for the Total War: ROME 2 CPU performance mod: a `dinput8.dll` that the game loads at
 startup and that patches the engine in memory. No game files are changed.
 
+## C++23 migration progress
+
+**0 of 5 phases verified** · **0 of 24 C modules ported** · [Migration plan](docs/cpp-migration.md)
+
+| Phase | Status | Completion criteria |
+|---|---|---|
+| 0 · Baseline | 🔜 Next | Reproduce the original DLL and record test results |
+| 1 · Build infrastructure | ⬜ Pending | Verify mixed C/C++23 builds and mutation tests |
+| 2 · Pilot | ⬜ Pending | Port `tilescan` 1:1 and catch all five mutations |
+| 3 · Full 1:1 port | ⬜ Pending | Account for all 24 modules and verify behaviour in game |
+| 4 · Modernization | ⬜ Pending | Apply modern C++ where useful and recheck against the verified port |
+
+## Downloads
+
 Download the ready-made DLL:
 - Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3826423359 (after subscribing, run `install.bat` in the mod's folder)
 - or build it yourself (below), or take it from the latest run under **Actions**
