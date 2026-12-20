@@ -62,15 +62,15 @@ static DWORD WINAPI low_water(LPVOID arg) {
 }
 
 // 1: both imports watched, 2: one of them, 0: none. Called only with [mod] crash_logging on.
-int memwatch_install(void) {
+extern "C" int memwatch_install(void) {
     HMODULE k = GetModuleHandleW(L"kernel32.dll");
     size_t all, big;
     void *was;
     int n = 0;
-    real_map = (void *)GetProcAddress(k, "MapViewOfFile");   // before the hooks go in: another thread may call at once
-    real_alloc = (void *)GetProcAddress(k, "VirtualAlloc");
-    if ((was = import_hook("MapViewOfFile", my_map))) real_map = was, n++;
-    if ((was = import_hook("VirtualAlloc", my_alloc))) real_alloc = was, n++;
+    real_map = reinterpret_cast<decltype(real_map)>(GetProcAddress(k, "MapViewOfFile"));   // before the hooks go in: another thread may call at once
+    real_alloc = reinterpret_cast<decltype(real_alloc)>(GetProcAddress(k, "VirtualAlloc"));
+    if ((was = import_hook("MapViewOfFile", reinterpret_cast<void *>(my_map)))) real_map = reinterpret_cast<decltype(real_map)>(was), n++;
+    if ((was = import_hook("VirtualAlloc", reinterpret_cast<void *>(my_alloc)))) real_alloc = reinterpret_cast<decltype(real_alloc)>(was), n++;
     HANDLE t = CreateThread(NULL, 64 << 10, low_water, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);   // a small stack: address space is what the game lacks
     if (t) CloseHandle(t);
     address_space(&all, &big);
