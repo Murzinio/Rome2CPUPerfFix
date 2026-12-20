@@ -17,7 +17,9 @@
 typedef struct { uint16_t *counts; uint32_t width, height, unused; } Layer;
 typedef struct { Layer *layers; uint32_t nlayers; uint32_t list[3]; } Grid;
 static void(__thiscall *g_push)(void *list, uint16_t **value);
+extern "C" {
 void *g_tilescan_tail[2];   // where the stubs go on: the tails of loops A and B
+}
 
 // `run` hits of one entry, as the game's loop does them one by one
 static void hit(Grid *g, uint32_t v, uint32_t run, int b) {
@@ -34,6 +36,7 @@ static void hit(Grid *g, uint32_t v, uint32_t run, int b) {
 
 // frame: esp at the loop: +10h columns (A) / rows left (B), +14h the buffer, +18h rows left (A) / columns (B),
 // +1Ch pitch in entries, +28h rows (the game's loop copies it to its counter there)
+static void scan(Grid *, const uint32_t *, int) asm("_scan");
 __attribute__((used)) static void scan(Grid *g, const uint32_t *frame, int b) {
     const uint8_t *row = (const uint8_t *)(uintptr_t)frame[0x14 / 4];
     uint32_t cols = frame[(b ? 0x18 : 0x10) / 4], rows = frame[0x28 / 4], pitch = frame[0x1C / 4] * 4, prev = 0, run = 0;   // prev 0: layer 0
@@ -54,13 +57,13 @@ __attribute__((naked)) static void loop_b(void) {
     __asm__("movl %esp, %eax\n pushl $1\n pushl %eax\n pushl %esi\n call _scan\n addl $12, %esp\n jmp *_g_tilescan_tail+4\n");
 }
 
-int tilescan_install(void) {
+extern "C" int tilescan_install(void) {
     uint8_t *f = site(&S_tile_scan);
     if (!f) return 0;   // site() has said why
-    g_push = call_target(f + 0xE8);
+    g_push = reinterpret_cast<decltype(g_push)>(call_target(f + 0xE8));
     g_tilescan_tail[0] = f + 0x117, g_tilescan_tail[1] = f + 0x257;
-    jump(f + 0x45, loop_a, 8);    // mov edx,[esp+28h]; mov [esp+18h],edx
-    jump(f + 0x178, loop_b, 8);   // mov edx,[esp+28h]; mov [esp+10h],edx
+    jump(f + 0x45, reinterpret_cast<const void *>(loop_a), 8);    // mov edx,[esp+28h]; mov [esp+18h],edx
+    jump(f + 0x178, reinterpret_cast<const void *>(loop_b), 8);   // mov edx,[esp+28h]; mov [esp+10h],edx
     say("tile feedback scan replaced (run-length counting)");
     return 1;
 }
