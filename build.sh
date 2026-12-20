@@ -58,7 +58,7 @@ if [ -z "$ONLY" ]; then
     grep -h ': ok$' build/all_*.log | tr '\n' ' '; echo
     ONLY=dll
 else for n in $ONLY; do
-    if [ -f "src/$n.c" ] || [ -f "src/$n.cpp" ]; then python tools/sites.py --check "$(src1 "src/$n.c")"; fi
+    if [ -f "src/$n.c" ] || [ -f "src/$n.cpp" ]; then s=$(src1 "src/$n.c") || exit 1; python tools/sites.py --check "$s"; fi
 done; fi
 
 # t <name> <fix sources...>: tests/<name>_test.c with those sources, run on all three game files.
@@ -102,7 +102,7 @@ broken() {
     for a in "tests/${name}_test.c" "$copy" "$@" src/base.c; do
         case "$a" in
         -l*) libs="$libs $a";;
-        *)   s=$(src1 "$a") || exit 1
+        *)   if [ "$a" = "$copy" ]; then s=$copy; else s=$(src1 "$a") || exit 1; fi   # the generated copy is used directly; src1 checks real sources only
              o="$dir/$(printf '%s' "$s" | sed 's|[/.]|_|g').o"
              if compile "$o" "$s" -w; then objs="$objs $o"; else exit 1; fi;;
         esac
@@ -370,7 +370,7 @@ broken motion 10 src/motion.c 's|        if (of != dev) REL(L->game);|        ;|
 broken motion 11 src/motion.c 's/ || m_passed || c != m_ctx/ || c != m_ctx/' -ld3d11 -ldxgi -ldxguid                                     # draws after the pass taken
 
 t addon src/addon.c src/gfx.c -ld3d11 -ldxgi -ldxguid
-if want addon && [ "$QUICK" != 1 ]; then CC="$CC" GAME="$GAME" python tests/addon_broken.py > build/addon_broken.log || { tail -5 build/addon_broken.log; echo "NOT CAUGHT: addon (build/addon_broken.log)"; exit 1; }; fi
+if want addon && [ "$QUICK" != 1 ]; then CC="$(cygpath -m "$CC")" CXX="$(cygpath -m "$CXX")" GAME="$GAME" python tests/addon_broken.py > build/addon_broken.log || { tail -5 build/addon_broken.log; echo "NOT CAUGHT: addon (build/addon_broken.log)"; exit 1; }; fi
 
 # ---- the DLL: every part in src/, linked with no C runtime. The C functions come from Windows' own ntdll.dll
 # (src/ntdll_crt.def), thread-local storage from mingw's self-contained tlssup.o, the stack probe and 64-bit division

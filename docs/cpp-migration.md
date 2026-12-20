@@ -169,11 +169,12 @@ kept outside the repo; CPU-only, no game/GPU/window tests, so no test lock):
   header; two parallel mutations stay isolated in their own object directories.
 - Compile+link of all 22 `t` lines and all 188 `broken` lines with the edited
   functions (run step stubbed, no game fixtures): every test and mutation
-  compiles and links except the `script` ones (1 test + 9 mutations), which need
-  the external `../../../external/lua-5.1.5` checkout — not present on this
-  machine, a pre-existing gap unrelated to these edits. `tests/addon_broken.py`:
-  all 24 cases compile and link (their catch verdicts are void without a game
-  file). The sed/cmp guard still fails a mutation whose intended line is absent.
+  compiles and links. The `script` ones (1 test + 9 mutations) need the external
+  `../../../external/lua-5.1.5` checkout; the official SHA-verified Lua 5.1.5
+  is now present outside the repository and all 10 compile and link on rerun,
+  giving 22/22 tests, 188/188 mutations, 24/24 addon cases (compile+link only;
+  catch verdicts are void without a game file). The sed/cmp guard still fails a
+  mutation whose intended line is absent.
 - Shared-header linkage probe: a C++23 TU including `base.h`, `gfx.h`, `panel.h`,
   `heap.h`, `addon.h`, `fgb_proto.h`, `fgb_motion_api.h`, `version.h`, a
   `.sites.h` and a `.bc.h`, referencing ~40 cross-boundary functions and data by
@@ -191,6 +192,27 @@ the loader tests, the contract check and the late/normal starts are unverified;
 count/name/address/hash/length comparison to baseline could not be re-run. The
 build.sh DLL path is covered by `build.bat`, which builds with the same commands.
 All of this is CPU-only work; no test lock was needed.
+
+**Coordinator verification (2026-12-20, follow-up to the above)** — the
+coordinator independently reproduced the release digest via `build.bat` and via
+the isolated production compilation/link block extracted verbatim from
+`build.sh`, confirming both production build paths produce the released
+SHA-256 `670cdbd08d56d095f28db49b51fc23cc1a6cdb00f0261ce2e5ac7bc8ea9c47ea`.
+The official SHA-verified Lua 5.1.5 checkout is now present outside the
+repository; on rerun via the scratch harness the 1 script test and all 9 script
+mutations compile and link, bringing the totals to 22/22 tests, 188/188
+mutations and 24/24 addon cases (compile+link only). Three build.sh defects
+found during this rerun were fixed in a follow-up commit: `broken()` now uses
+the generated copy path directly instead of resolving it through `src1` (a
+stale copy with the previous extension no longer breaks incremental C→C++→C
+mutation runs without cleaning; `src1` exactly-one checks still apply to real
+sources and real duplicates still fail); the filtered `ONLY=` check propagates
+`src1` errors explicitly before invoking Python (previously the error was
+swallowed by command substitution and Python ran with an empty argument); and
+the `addon_broken.py` invocation passes `CC`/`CXX` as native Windows paths via
+`cygpath -m` (MSYS `/c/...` paths fail with Windows Python). Full shell run,
+behavioural tests and site checks remain blocked by the missing game fixtures;
+the tracker stays blocked.
 
 ### 2. Establish the 1:1 porting rules — reviewed pilot
 
