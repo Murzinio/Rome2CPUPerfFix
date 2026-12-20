@@ -4,6 +4,10 @@
 #pragma once
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {   // defined by panel.c (C)
+#endif
+
 // ---- the loader (main.c), at start, before the game's first frame
 // 1: drawn on the game's frames, and the game's mouse gets no buttons or wheel while the cursor is on the open panel;
 // 2: drawn, but clicks on it reach the game too (the game's mouse poll is not the known code); 0: no panel (logged).
@@ -60,3 +64,7 @@ void panel_key(int vk, const wchar_t *name);       // the key that opens and clo
 // panel draws on the game's back buffer inside the game's present. D3D's state is as before when it returns.
 struct ID3D11RenderTargetView;
 void panel_draw(struct ID3D11RenderTargetView *target, unsigned width, unsigned height);
+
+#ifdef __cplusplus
+}
+#endif

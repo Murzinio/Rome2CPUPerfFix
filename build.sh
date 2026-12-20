@@ -4,8 +4,9 @@
 # must catch), then the DLL. usage: sh build.sh     QUICK=1: without the broken copies     ONLY="sort frame": just those
 set -e
 cd "$(dirname "$0")"
-BIN=/c/Tools/llvm-mingw-20261006-ucrt-x86_64/bin
+BIN=${BIN:-/c/Tools/llvm-mingw-20261006-ucrt-x86_64/bin}   # the pinned llvm-mingw; override BIN to use another copy of the same release
 CC=$BIN/i686-w64-mingw32-clang
+CXX=$BIN/i686-w64-mingw32-clang++
 BINS=../../gamebins
 GAME=${GAME:-$BINS/69CE2041/empire.retail.dll}   # = the Steam game folder's file (checked by cmp below when it is there)
 BETA=${BETA:-$BINS/6AB978BD/empire.retail.dll}
@@ -13,8 +14,32 @@ GOG=${GOG:-$BINS/6A564E92/empire.retail.dll}
 export GAME BETA GOG
 CFLAGS="-O2 -Wall -Wextra -Werror -Isrc -Ithird_party"
 TFLAGS="-mwindows"   # test programs are windowless: on this PC Windows Terminal opens a window for every console program started
+CXXFLAGS="-std=c++23 -fno-exceptions -fno-rtti -fno-threadsafe-statics"   # the mode every C++ source is built in (DLL and tests)
 QUICK=${QUICK:-0}
 want() { [ -z "$ONLY" ] && return 0; case " $ONLY " in *" $1 "*) return 0;; esac; return 1; }
+# Each module is exactly one source, src/<name>.c or src/<name>.cpp, never both. src1 <path> prints the one that
+# exists (either extension may be named) and fails when both or neither do.
+src1() {
+    case "$1" in
+    *.c)   alt="${1%.c}.cpp";;
+    *.cpp) alt="${1%.cpp}.c";;
+    *)     echo "src1: $1: not a .c / .cpp source" >&2; exit 1;;
+    esac
+    if [ -f "$1" ] && [ ! -f "$alt" ]; then printf '%s\n' "$1"
+    elif [ -f "$alt" ] && [ ! -f "$1" ]; then printf '%s\n' "$alt"
+    else echo "src1: ${1%.*}: exactly one of .c and .cpp must exist" >&2; exit 1; fi
+}
+# compile <obj> <src> [extra flags...]: C sources with clang, C++ sources with clang++ in C++23 mode.
+# Sets ANY_CXX=1 when a C++ source was compiled, so the link step can pick the driver.
+# (c_obj/c_src, not obj/src: POSIX sh has no locals and callers use those names.)
+ANY_CXX=0
+compile() {
+    c_obj=$1; c_src=$2; shift 2
+    case "$c_src" in
+    *.cpp) ANY_CXX=1; "$CXX" $CFLAGS $CXXFLAGS "$@" -c -o "$c_obj" "$c_src";;
+    *)     "$CC" $CFLAGS "$@" -c -o "$c_obj" "$c_src";;
+    esac
+}
 mkdir -p build
 [ -f "$GAME" ] && [ -f "$BETA" ] && [ -f "$GOG" ] || { echo "the three empire.retail.dll files are needed (GAME=, BETA=, GOG=)"; exit 1; }
 export STEAMDIR="${STEAMDIR:-E:/SteamLibrary/steamapps/common/Total War Rome II}"
@@ -32,26 +57,61 @@ if [ -z "$ONLY" ]; then
     fi
     grep -h ': ok$' build/all_*.log | tr '\n' ' '; echo
     ONLY=dll
-else for n in $ONLY; do [ ! -f "src/$n.c" ] || python tools/sites.py --check "src/$n.c"; done; fi
+else for n in $ONLY; do
+    if [ -f "src/$n.c" ] || [ -f "src/$n.cpp" ]; then python tools/sites.py --check "$(src1 "src/$n.c")"; fi
+done; fi
 
-# t <name> <fix sources...>: tests/<name>_test.c with those sources, run on all three game files
+# t <name> <fix sources...>: tests/<name>_test.c with those sources, run on all three game files.
+# Each source is compiled to its own object (C with clang, C++ with clang++ in C++23 mode) under build/obj/<name>/,
+# unique per test because the whole run above runs tests in parallel; -l flags are link libraries.
 t() {
     want "$1" || return 0
     name=$1; shift
-    $CC $CFLAGS $TFLAGS -static -o "build/${name}_test.exe" "tests/${name}_test.c" "$@" src/base.c
+    dir="build/obj/$name"; mkdir -p "$dir"
+    ANY_CXX=0; objs=; libs=
+    for a in "tests/${name}_test.c" "$@" src/base.c; do
+        case "$a" in
+        -l*) libs="$libs $a";;
+        *)   s=$(src1 "$a") || exit 1
+             o="$dir/$(printf '%s' "$s" | sed 's|[/.]|_|g').o"
+             if compile "$o" "$s"; then objs="$objs $o"; else exit 1; fi;;
+        esac
+    done
+    if [ "$ANY_CXX" = 1 ]; then
+        "$CXX" $CFLAGS $CXXFLAGS $TFLAGS -static -o "build/${name}_test.exe" $objs $libs
+    else
+        "$CC" $CFLAGS $TFLAGS -static -o "build/${name}_test.exe" $objs $libs
+    fi
     for g in "$GAME" "$BETA" "$GOG"; do
         timeout 300 "./build/${name}_test.exe" "$g" > "build/${name}_test.log" 2>&1 || { cat "build/${name}_test.log"; echo "FAILED: $name test on $g"; exit 1; }
     done
     tail -1 "build/${name}_test.log"
 }
-# broken <name> <n> <source> <sed script> [other sources...]: the test must fail on the Steam file with this one change
+# broken <name> <n> <source> <sed script> [other sources...]: the test must fail on the Steam file with this one change.
+# The broken copy keeps the source's language (extension), is compiled like it, and gets its own object directory.
 broken() {
     [ "$QUICK" = 1 ] && return 0
     want "$1" || return 0
     name=$1; n=$2; src=$3; script=$4; shift 4
-    sed "$script" "$src" > "build/broken_${name}_$n.c"
-    cmp -s "$src" "build/broken_${name}_$n.c" && { echo "broken copy $name $n: the line to change is not in $src"; exit 1; }
-    $CC $CFLAGS $TFLAGS -w -static -o "build/broken_${name}_$n.exe" "tests/${name}_test.c" "build/broken_${name}_$n.c" "$@" src/base.c
+    src=$(src1 "$src") || exit 1   # the module's one source; the copy keeps its extension
+    copy="build/broken_${name}_$n.${src##*.}"
+    sed "$script" "$src" > "$copy"
+    cmp -s "$src" "$copy" && { echo "broken copy $name $n: the line to change is not in $src"; exit 1; }
+    dir="build/obj/broken_${name}_$n"; mkdir -p "$dir"
+    ANY_CXX=0; objs=; libs=
+    for a in "tests/${name}_test.c" "$copy" "$@" src/base.c; do
+        case "$a" in
+        -l*) libs="$libs $a";;
+        *)   s=$(src1 "$a") || exit 1
+             o="$dir/$(printf '%s' "$s" | sed 's|[/.]|_|g').o"
+             if compile "$o" "$s" -w; then objs="$objs $o"; else exit 1; fi;;
+        esac
+    done
+    if [ "$ANY_CXX" = 1 ]; then
+        "$CXX" $CFLAGS $CXXFLAGS $TFLAGS -w -static -o "build/broken_${name}_$n.exe" $objs $libs
+    else
+        "$CC" $CFLAGS $TFLAGS -w -static -o "build/broken_${name}_$n.exe" $objs $libs
+    fi
     if timeout 300 "./build/broken_${name}_$n.exe" "$GAME" > "build/broken_${name}_$n.log" 2>&1; then   # a hang is caught too, after 5 minutes
         echo "NOT CAUGHT: $name test passes with: $script"; exit 1
     fi
@@ -320,8 +380,14 @@ if want dll; then
     mkdir -p build/dll build/obj
     CORE="base main frame tilescan round sort fileio strfix attrcache soundguard heap menuver plugins script cull diag memwatch update gfx uicache panel helper motion addon"
     rm -f build/obj/*.o
-    for f in $CORE; do $CC $CFLAGS -c -o build/obj/$f.o src/$f.c & done
-    $BIN/i686-w64-mingw32-clang++ -std=c++17 -O2 -fno-exceptions -fno-rtti -fno-threadsafe-statics -Wall -Wextra -Werror -Isrc -isystem third_party/reshade -c -o build/obj/reshade.o src/reshade.cpp &
+    for f in $CORE; do   # each module's one source (src1), C with clang, C++ with clang++ in C++23 mode
+        s=$(src1 "src/$f.c") || exit 1
+        case "$s" in
+        *.cpp) "$CXX" $CFLAGS $CXXFLAGS -c -o "build/obj/$f.o" "$s" & ;;
+        *)     "$CC" $CFLAGS -c -o "build/obj/$f.o" "$s" & ;;
+        esac
+    done
+    "$CXX" -std=c++23 -O2 -fno-exceptions -fno-rtti -fno-threadsafe-statics -Wall -Wextra -Werror -Isrc -isystem third_party/reshade -c -o build/obj/reshade.o src/reshade.cpp &
     $BIN/i686-w64-mingw32-windres -Isrc -O coff -o build/obj/dinput8_res.o src/dinput8.rc &
     wait
     for f in $CORE reshade dinput8_res; do [ -f build/obj/$f.o ] || { echo "FAILED: compiling $f"; exit 1; }; done

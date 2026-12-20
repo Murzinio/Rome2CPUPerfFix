@@ -1,9 +1,25 @@
 # broken copies of src/addon.c (build.sh runs this; too many quotes for sed lines) (one change each): the test must fail on every one (Steam build)
 import subprocess, os, sys
 CC = os.environ.get("CC") or "C:/Tools/llvm-mingw-20261006-ucrt-x86_64/bin/i686-w64-mingw32-clang.exe"
+CXX = os.environ.get("CXX") or os.path.join(os.path.dirname(CC), "i686-w64-mingw32-clang++.exe")
+CXXFLAGS = ["-std=c++23", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]   # the mode every C++ source is built in
 GAME = os.environ.get("GAME") or "../../gamebins/69CE2041/empire.retail.dll"
 os.makedirs("build/addon", exist_ok=True)
-src = open("src/addon.c", encoding="utf-8").read()
+
+
+def one_source(path):
+    """The module's exactly one source: path named with either extension, the other must not exist."""
+    stem, ext = os.path.splitext(path)
+    alt = stem + (".cpp" if ext == ".c" else ".c")
+    have = [p for p in (path, alt) if os.path.isfile(p)]
+    if len(have) != 1:
+        sys.exit("addon_broken.py: %s: exactly one of %s and %s must exist" % (stem, path, alt))
+    return have[0]
+
+
+SRC = one_source("src/addon.c")
+src = open(SRC, encoding="utf-8").read()
+ext = os.path.splitext(SRC)[1]   # the broken copies keep the source's language
 cases = [
  ("the jitter not added", "    if (jitter) v.TopLeftX += g_jx, v.TopLeftY += g_jy;\n", "\n"),
  ("the hidden swap chain presented with the game's V-Sync", "    if (hidden) AT(r, 0x1BBD, uint8_t) = 0;", "    if (0) AT(r, 0x1BBD, uint8_t) = 0;"),
@@ -34,11 +50,24 @@ which = [int(a) for a in sys.argv[1:]] or range(len(cases))
 bad = 0
 for n in which:
     what, a, b = cases[n]
-    if src.count(a) != 1: print("case %d (%s): the text is in addon.c %d times" % (n, what, src.count(a))); bad += 1; continue
-    open("build/addon/broken_%d.c" % n, "w", encoding="utf-8", newline="\n").write(src.replace(a, b))
+    if src.count(a) != 1: print("case %d (%s): the text is in %s %d times" % (n, what, SRC, src.count(a))); bad += 1; continue
+    copy = "build/addon/broken_%d%s" % (n, ext)
+    open(copy, "w", encoding="utf-8", newline="\n").write(src.replace(a, b))
+    objdir = "build/addon/obj_%d" % n   # unique per mutation: the whole run builds mutations in parallel
+    os.makedirs(objdir, exist_ok=True)
+    objs, anycxx, failed = [], False, False
+    for s in ["tests/addon_test.c", copy, one_source("src/gfx.c"), one_source("src/base.c")]:
+        o = os.path.join(objdir, s.replace("/", "_").replace(".", "_") + ".o")
+        cmd = ([CXX] + CXXFLAGS if s.endswith(".cpp") else [CC]) + ["-O2", "-w", "-Isrc", "-Ithird_party", "-c", "-o", o, s]
+        anycxx = anycxx or s.endswith(".cpp")
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode: print("case %d (%s): does not compile: %s" % (n, what, r.stderr[:300])); bad += 1; failed = True; break
+        objs.append(o)
+    if failed: continue
     exe = "build/addon/broken_%d.exe" % n
-    r = subprocess.run([CC, "-O2", "-w", "-Isrc", "-Ithird_party", "-mwindows", "-static", "-o", exe, "tests/addon_test.c", "build/addon/broken_%d.c" % n, "src/gfx.c", "src/base.c", "-ld3d11", "-ldxgi", "-ldxguid"], capture_output=True, text=True)
-    if r.returncode: print("case %d (%s): does not compile: %s" % (n, what, r.stderr[:300])); bad += 1; continue
+    ld = ([CXX] + CXXFLAGS if anycxx else [CC]) + ["-O2", "-w", "-Isrc", "-Ithird_party", "-mwindows", "-static", "-o", exe] + objs + ["-ld3d11", "-ldxgi", "-ldxguid"]
+    r = subprocess.run(ld, capture_output=True, text=True)
+    if r.returncode: print("case %d (%s): does not link: %s" % (n, what, r.stderr[:300])); bad += 1; continue
     try:
         t = subprocess.run([os.path.abspath(exe), GAME], capture_output=True, text=True, timeout=300)
         caught, out = t.returncode != 0, t.stdout

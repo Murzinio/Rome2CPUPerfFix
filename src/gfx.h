@@ -7,6 +7,10 @@
 #include "base.h"
 #include <d3d11.h>
 
+#ifdef __cplusplus
+extern "C" {   // defined by gfx.c (C)
+#endif
+
 int gfx_install(void);                // 1: the renderer's code is the known one (only its shutdown thunk and one call to it are redirected by this)
 
 // From the renderer object; all NULL while the game has no D3D11 device (before its first one, between two, at exit, or
@@ -35,3 +39,7 @@ void *gfx_wrap(enum gfx_method m, const void *wrapper);    // NULL: not installe
 // f runs right before the game releases its device and swap chain (a mode or size change, exit): let go of every D3D
 // object. Up to 8. 0: not installed or full.
 int gfx_on_device_gone(void (*f)(void));
+
+#ifdef __cplusplus
+}
+#endif

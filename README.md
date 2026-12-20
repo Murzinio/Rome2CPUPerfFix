@@ -10,7 +10,7 @@ startup and that patches the engine in memory. No game files are changed.
 | Phase | Status | Completion criteria |
 |---|---|---|
 | 0 · Baseline | 🟧 Blocked (no local game fixtures) | Reproduce the original DLL and record test results |
-| 1 · Build infrastructure | 🟦 In progress | Verify mixed C/C++23 builds and mutation tests |
+| 1 · Build infrastructure | 🟧 Blocked (build.sh test run needs the game fixtures) | Verify mixed C/C++23 builds and mutation tests |
 | 2 · Pilot | ⬜ Pending | Port `tilescan` 1:1 and catch all five mutations |
 | 3 · Full 1:1 port | ⬜ Pending | Account for all 24 modules and verify behaviour in game |
 | 4 · Modernization | ⬜ Pending | Apply modern C++ where useful and recheck against the verified port |

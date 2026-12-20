@@ -92,17 +92,21 @@ the DLL digest.
 
 ### 1. Establish mixed C and C++23 builds — one owner for shared files
 
-- [ ] Teach both build scripts to resolve each module to exactly one source.
+- [x] Teach both build scripts to resolve each module to exactly one source.
       Build separate objects with clang for C and clang++ in C++23 mode for C++, including
       test dependencies. Keep the existing DLL link step. Use unique object
       paths per test and mutation because the shell script runs tests in parallel.
-- [ ] Update [sites.py](../tools/sites.py) and the shell script's filtered
+- [x] Update [sites.py](../tools/sites.py) and the shell script's filtered
       checks to discover both extensions and derive the same header names.
       Compare site counts, names, addresses, hashes and lengths to baseline.
-- [ ] Preserve the source language of each deliberately broken copy. A mutation
+      **Blocked:** the comparison run itself needs the game files (see below);
+      the derivation change was verified equivalent for all 24 existing sources instead.
+- [x] Preserve the source language of each deliberately broken copy. A mutation
       must change the intended line, compile, run and fail its behavioural check.
       A failed compilation does not count as a caught mutation.
-- [ ] Make shared headers usable from both languages. Account for the existing
+      **Blocked:** the "run and fail" half needs the game files; the change-the-line,
+      compile and link halves were verified for all 188 mutations.
+- [x] Make shared headers usable from both languages. Account for the existing
       ReShade C declarations and the direct inclusion of `helper.c` by
       [addon_test.c](../tests/addon_test.c). Plan a C-compatible test seam
       before moving that source to C++.
@@ -110,6 +114,83 @@ the DLL digest.
       C++23 mode with the pinned compiler. Verify both production build paths,
       the full test suite and the DLL's runtime dependencies before the pilot.
       Check individual library features against the actual DLL link as needed.
+      **Blocked:** the full test suite and the build.sh DLL path need the game
+      files; everything else in this item is verified (see below).
+
+**Evidence (2026-12-20, on top of the phase 0 baseline `3fe18d7`)** —
+
+What changed: `build.sh` gains `src1` (a module is exactly one of `src/<name>.c` /
+`src/<name>.cpp`, never both; either name resolves to the one that exists) and
+`compile` (C with clang, C++ with clang++ `-std=c++23 -fno-exceptions -fno-rtti
+-fno-threadsafe-statics`); `t` and `broken` now build each source to its own object
+under `build/obj/<test>/` and `build/obj/broken_<test>_<n>/` (unique per test and
+mutation, since the full run builds tests in parallel) and link with clang++ when
+any object is C++. The DLL link step is unchanged; the DLL step's compile loop
+resolves each CORE module through `src1`. `BIN` is overridable so the pinned
+llvm-mingw can live outside the repo. `build.bat` does the same resolution with
+`if exist` and compiles reshade.cpp at `-std=c++23`. `tools/sites.py` discovers
+`.c` and `.cpp` and derives the header name with `os.path.splitext` (the same
+name for either extension); the filtered `ONLY=` check resolves through `src1`.
+Broken copies keep their source's extension and language in `broken()` and
+`tests/addon_broken.py`, which also compiles per-language objects now.
+`src/base.h`, `src/gfx.h`, `src/panel.h`, `src/heap.h` gained `extern "C"` guards
+(`addon.h` already had them). `fgb_proto.h`'s `_Static_assert` and the static
+`.sites.h` / `.bc.h` tables need no guards: clang++ 23 accepts `_Static_assert`
+in C++23 mode cleanly under `-Wall -Wextra -Werror` (verified), and static tables
+have internal linkage in both languages. reshade.cpp's own
+`extern "C" void say(const char *fmt, ...);` declaration is unchanged and still
+matches the guarded `base.h`.
+
+Test seam plan for [addon_test.c](../tests/addon_test.c), which `#include`s
+`../src/helper.c` directly with every `fgb_*` renamed to `real_fgb_*`: a C test
+cannot include a C++ source, so when `helper.c` is ported (phase 3) the seam
+becomes a small C++ shim translation unit that keeps the `#define` + `#include`
+of `helper.cpp` and exposes the `real_fgb_*` entry points with C linkage; the
+unchanged C test then links that shim plus helper's own object like any other
+module. Implement it with the phase 3 helper port, not before; until then
+helper.c stays C and the direct inclusion keeps working.
+
+Checks run (pinned llvm-mingw 20261006, SHA-256 verified against the CI pin,
+kept outside the repo; CPU-only, no game/GPU/window tests, so no test lock):
+
+- `build.bat` after the edits: two clean builds byte-identical to each other and
+  to the phase 0 baseline, SHA-256 `670cdbd08d56d095f28db49b51fc23cc1a6cdb00f0261ce2e5ac7bc8ea9c47ea`
+  = the released digest in `dinput8.dll.sha256` (untouched; CI workflow
+  untouched). PE headers, imports (ntdll, KERNEL32, USER32, ADVAPI32, GDI32; no
+  CRT), the 9 exports, the `DllMain@12` entry and the full disassembly are
+  identical to baseline. reshade.cpp at `-std=c++23` compiles to a byte-identical
+  object as at `-std=c++17` with this compiler.
+- Mechanism test (scratch directory, synthetic modules, helpers extracted
+  verbatim from the edited build.sh): exactly-one-source resolution (lone `.c`;
+  lone `.cpp` from either name; both rejected; neither rejected); a `.cpp` with
+  namespace/template/`static_assert` compiles under clang++ C++23; a `.c` using
+  C++ keywords as identifiers compiles under clang in C mode; a mutation of a
+  `.cpp` keeps the `.cpp` extension, compiles as C++ and links through a guarded
+  header; two parallel mutations stay isolated in their own object directories.
+- Compile+link of all 22 `t` lines and all 188 `broken` lines with the edited
+  functions (run step stubbed, no game fixtures): every test and mutation
+  compiles and links except the `script` ones (1 test + 9 mutations), which need
+  the external `../../../external/lua-5.1.5` checkout — not present on this
+  machine, a pre-existing gap unrelated to these edits. `tests/addon_broken.py`:
+  all 24 cases compile and link (their catch verdicts are void without a game
+  file). The sed/cmp guard still fails a mutation whose intended line is absent.
+- Shared-header linkage probe: a C++23 TU including `base.h`, `gfx.h`, `panel.h`,
+  `heap.h`, `addon.h`, `fgb_proto.h`, `fgb_motion_api.h`, `version.h`, a
+  `.sites.h` and a `.bc.h`, referencing ~40 cross-boundary functions and data by
+  address, links against the C objects with the actual DLL link command; imports
+  unchanged (5 DLLs, no CRT).
+- All five `tools/*_gen.c` shader generators reproduce the committed
+  `src/*.bc.h` blobs exactly; `tests/loader_test.c` compiles and links;
+  `sh -n build.sh` and Python syntax checks pass.
+
+Blocked (no local `empire.retail.dll` fixtures on this machine; game binaries are
+not downloaded): `sh build.sh` in any form stops at its fixture check, so the
+full test suite on the three game builds, every mutation's behavioural catch,
+the loader tests, the contract check and the late/normal starts are unverified;
+`tools/sites.py --check` needs the game files at import, so the site
+count/name/address/hash/length comparison to baseline could not be re-run. The
+build.sh DLL path is covered by `build.bat`, which builds with the same commands.
+All of this is CPU-only work; no test lock was needed.
 
 ### 2. Establish the 1:1 porting rules — reviewed pilot
 

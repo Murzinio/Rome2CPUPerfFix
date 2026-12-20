@@ -10,14 +10,27 @@ if "%BIN%"=="" (echo i686-w64-mingw32-clang is not on PATH & exit /b 1)
 set "RT="
 for /d %%d in ("%BIN%..\lib\clang\*") do set "RT=%%d\lib\windows\libclang_rt.builtins-i386.a"
 set "CFLAGS=-O2 -Wall -Wextra -Werror -Isrc -Ithird_party"
+set "CXXFLAGS=-std=c++23 -fno-exceptions -fno-rtti -fno-threadsafe-statics"
 set "CORE=base main frame tilescan round sort fileio strfix attrcache soundguard heap menuver plugins script cull diag memwatch update gfx uicache panel helper motion addon"
 if not exist build\obj mkdir build\obj
 if not exist build\dll mkdir build\dll
 del /q build\obj\*.o 2>nul
+rem each module is exactly one source, src\<name>.c or src\<name>.cpp (never both): C with clang, C++ with clang++ in C++23 mode
 for %%f in (%CORE%) do (
-    i686-w64-mingw32-clang %CFLAGS% -c -o build/obj/%%f.o src/%%f.c || exit /b 1
+    if exist src\%%f.cpp (
+        if exist src\%%f.c (
+            echo %%f: both src\%%f.c and src\%%f.cpp exist, exactly one source is allowed
+            exit /b 1
+        )
+        i686-w64-mingw32-clang++ %CXXFLAGS% %CFLAGS% -c -o build/obj/%%f.o src/%%f.cpp || exit /b 1
+    ) else if exist src\%%f.c (
+        i686-w64-mingw32-clang %CFLAGS% -c -o build/obj/%%f.o src/%%f.c || exit /b 1
+    ) else (
+        echo %%f: neither src\%%f.c nor src\%%f.cpp exists
+        exit /b 1
+    )
 )
-i686-w64-mingw32-clang++ -std=c++17 -O2 -fno-exceptions -fno-rtti -fno-threadsafe-statics -Wall -Wextra -Werror -Isrc -isystem third_party/reshade -c -o build/obj/reshade.o src/reshade.cpp || exit /b 1
+i686-w64-mingw32-clang++ %CXXFLAGS% -O2 -Wall -Wextra -Werror -Isrc -isystem third_party/reshade -c -o build/obj/reshade.o src/reshade.cpp || exit /b 1
 i686-w64-mingw32-windres -Isrc -O coff -o build/obj/dinput8_res.o src/dinput8.rc || exit /b 1
 llvm-dlltool -m i386 -d src/ntdll_crt.def -l build/obj/libntdll_crt.a || exit /b 1
 pushd build\obj

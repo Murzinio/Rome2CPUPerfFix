@@ -2,7 +2,7 @@
 #     //@ sort_draw 0x14A8370 0x276   the draw-list sort, replaced whole      (name, Steam rva, bytes; then free text)
 # This writes src/<fix>.sites.h from them, for Rome II's three builds (Steam 69CE2041, beta 6AB978BD, GOG 6A564E92):
 #     static struct site S_sort_draw = {{steam, beta, gog rva}, {steam, beta, gog hash}, bytes, "sort_draw", 0};
-# usage: sites.py [--check] [fix.c ...]   (--check: writes nothing, fails if a header is not what it would write)
+# usage: sites.py [--check] [fix.c / fix.cpp ...]   (--check: writes nothing, fails if a header is not what it would write)
 # For each stretch: the bytes must decode as whole instructions; the same code is looked up in the beta and the GOG
 # file (equal outside relocated addresses and rel32 call / jump operands, relocations at the same places) and must be
 # there exactly once; the targets of its rel32 calls / jumps must be the same code too (32 bytes of whole instructions,
@@ -30,7 +30,8 @@ def same_targets(g, rva, other, n):
 
 
 check = "--check" in sys.argv
-files = [a for a in sys.argv[1:] if a != "--check"] or sorted(glob.glob(os.path.join(SRC, "*.c")))
+files = [a for a in sys.argv[1:] if a != "--check"] or sorted(
+    glob.glob(os.path.join(SRC, "*.c")) + glob.glob(os.path.join(SRC, "*.cpp")))
 total, missing = 0, {"beta": 0, "GOG": 0}
 for path in files:
     rows = []
@@ -51,7 +52,7 @@ for path in files:
             hashes.append(g.fnv(at, n) if at else 0)
         rows.append((name, rvas, hashes, n))
     if not rows: continue
-    out = path[:-2] + ".sites.h"
+    out = os.path.splitext(path)[0] + ".sites.h"   # the same header name for a .c and a .cpp source
     text = "// Written by tools/sites.py from the //@ lines of %s and the three game files. Do not edit.\n" % os.path.basename(path)
     for name, rvas, hashes, n in rows:
         text += 'static struct site S_%s = {{0x%07X, 0x%07X, 0x%07X}, {0x%08X, 0x%08X, 0x%08X}, 0x%X, "%s", 0};\n' % (

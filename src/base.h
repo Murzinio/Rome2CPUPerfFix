@@ -6,6 +6,10 @@
 #include <stdint.h>
 #include <string.h>
 
+#ifdef __cplusplus
+extern "C" {   // C linkage at the boundary: these are defined by the C sources (base.c, frame.c, heap.c)
+#endif
+
 extern uint8_t *g_game;   // empire.retail.dll in memory
 // Rome II's three builds (empire.retail.dll TimeDateStamp): 0 Steam 69CE2041, 1 "pantheon" beta 6AB978BD, 2 GOG 6A564E92.
 // Another build gets the Steam addresses, and every hash fails there.
@@ -45,3 +49,7 @@ void each_frame(void (*f)(void));               // f runs on the main thread onc
 
 // ---- the allocator (heap.c)
 void __cdecl heap_trim(void);                   // the game's own trim and the pools': free memory goes back to Windows
+
+#ifdef __cplusplus
+}
+#endif
