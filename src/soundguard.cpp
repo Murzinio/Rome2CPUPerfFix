@@ -32,15 +32,15 @@ static void __cdecl mix(uintptr_t src, uintptr_t dst, uint32_t gain, uint32_t st
         say("sound: a sound had no buffer - that sound went silent for a moment instead of crashing the game");
 }
 
-int soundguard_install(void) {
+extern "C" int soundguard_install(void) {
     struct site *calls[5] = {&S_sound_call1, &S_sound_call2, &S_sound_call3, &S_sound_call4, &S_sound_call5};
     static const uint8_t call_at[5] = {0x11, 0xD, 8, 0xE, 7};
     uint8_t *fn = site(&S_sound_mix), *at[5];
     for (int i = 0; i < 5; i++)
         if (!(at[i] = site(calls[i])) || !fn)
             return say("sound crash guard: the game's sound mixing code differs from the known game versions - not installed"), 0;
-    game_mix = (void *)fn;
-    for (int i = 0; i < 5; i++) call_to(at[i] + call_at[i], mix);   // each call is guarded on its own: any order
+    game_mix = reinterpret_cast<decltype(game_mix)>(fn);
+    for (int i = 0; i < 5; i++) call_to(at[i] + call_at[i], reinterpret_cast<const void *>(mix));   // each call is guarded on its own: any order
     say("sound crash guard: a sound without a buffer goes silent for a moment instead of crashing the game");
     return 1;
 }
