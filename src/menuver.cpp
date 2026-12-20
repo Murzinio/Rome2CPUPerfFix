@@ -11,15 +11,15 @@
 #include "menuver.sites.h"
 #include "version.h"
 
-extern int (*g_fgp_menu_label)(void);   // fgpanel.c: asked on every frame, 1 while the menus are up
+extern "C" int (*g_fgp_menu_label)(void);   // fgpanel.c: asked on every frame, 1 while the menus are up
 static void *const volatile *g_s_ui;
 
 static int menus_up(void) { return *g_s_ui != NULL; }
 
-int menuver_install(void) {
+extern "C" int menuver_install(void) {
     uint8_t *at = site(&S_menuver_s_ui);
     if (!at) return say("main menu label: the game's main menu code differs from the known game versions - left out"), 0;
-    memcpy(&g_s_ui, at + 0x19, 4);
+    memcpy((void *)&g_s_ui, at + 0x19, 4);
     g_fgp_menu_label = menus_up;
     say("main menu: \"Engine Fix " MOD_VERSION_STR "\" in the top right while the menus are up");
     return 1;
