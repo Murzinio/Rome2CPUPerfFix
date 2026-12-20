@@ -17,6 +17,7 @@ volatile LONG g_frames;          // frames finished (only the main thread writes
 volatile DWORD g_steady_since;   // GetTickCount when the main loop came back after 1 s or more without a frame (a load)
 volatile DWORD g_frame_tick;     // GetTickCount of the last frame (0: none yet)
 static void (*g_each[8])(void);
+extern "C" void *g_frame_fn;     // the stub's inline asm names _g_frame_fn: keep the C symbol spelling
 void *g_frame_fn;                // the game's FPU-state function: the stub jumps there
 
 void each_frame(void (*f)(void)) {
@@ -28,11 +29,15 @@ enum { RING = 16384 };
 static LONG64 *g_stamps;         // with fps_on.txt: the last RING frames' times
 static volatile LONG g_stamped;
 
+static void frame(void) asm("_frame");   // the stub's inline asm calls _frame: keep the C symbol spelling
 __attribute__((used)) static void frame(void) {   // called from the stub
     DWORD now = GetTickCount();
     if (now - g_frame_tick >= 1000) g_steady_since = now;
     g_frame_tick = now;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-volatile"   // C++20 deprecates volatile ++; the line keeps its exact text for mutation 2
     g_frames++;
+#pragma clang diagnostic pop
     for (int i = 0; i < 8 && g_each[i]; i++) g_each[i]();
     if (g_stamps) {
         LARGE_INTEGER t;
@@ -65,7 +70,7 @@ static DWORD WINAPI fps_log(LPVOID unused) {
     _snwprintf(flag, MAX_PATH, L"%ls\\fps_on.txt", g_dir);
     _snwprintf(csv, MAX_PATH, L"%ls\\fps_log.csv", g_dir);
     enum { BINS = 20000 };   // the whole recording's frame times in 0.05 ms steps up to 1 s, for the summary's 1 % low
-    double *ms = VirtualAlloc(NULL, RING * sizeof *ms + BINS * sizeof(unsigned), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    double *ms = (double *)VirtualAlloc(NULL, RING * sizeof *ms + BINS * sizeof(unsigned), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     unsigned *bin = (unsigned *)(ms + RING), frames = 0;
     HANDLE f = CreateFileW(csv, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
     if (!ms || f == INVALID_HANDLE_VALUE) return 0;
@@ -109,13 +114,13 @@ static DWORD WINAPI fps_log(LPVOID unused) {
 }
 
 // fps_on.txt is looked for in the game folder (g_dir) once, now
-int frame_install(void) {
+extern "C" int frame_install(void) {   // main.c (still C) calls it; keep the C symbol spelling
     uint8_t *at = site(&S_frame_call);
     if (!at) return 0;
     g_frame_fn = call_target(at + 0x2C);
-    int timed = in_game_dir(L"fps_on.txt") && (g_stamps = VirtualAlloc(NULL, RING * sizeof *g_stamps, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    int timed = in_game_dir(L"fps_on.txt") && (g_stamps = (LONG64 *)VirtualAlloc(NULL, RING * sizeof *g_stamps, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
     if (timed) CloseHandle(CreateThread(NULL, 64 << 10, fps_log, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL));
-    call_to(at + 0x2C, frame_stub);
+    call_to(at + 0x2C, (void *)frame_stub);
     say("frame hook ready (per-frame safety checks)%s", timed ? "; frame times to fps_log.csv (fps_on.txt found; delete it to stop)" : "");
     return 1;
 }
