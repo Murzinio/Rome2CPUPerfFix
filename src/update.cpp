@@ -25,7 +25,9 @@
 __attribute__((used)) static const char g_marker[] = FIX STR(MOD_VERSION_NUM);   // what this check (and the Mod Manager) reads in another copy of this DLL
 
 // For the panel's pop-up: 1 a newer version was installed for the next start, 2 the Workshop has one that could not be installed.
+extern "C" {
 int g_update_state;
+}
 
 // <dir>\<name>. Without a dir, or when that is longer than Windows takes, out is empty, which no file is: every step after
 // fails as "not there" (and a path made from an empty one is empty again, never "\<name>" on the current drive).
@@ -54,7 +56,7 @@ static int version_in(const wchar_t *file, const char *mark, int *whole) {
     int v = 0, all = 0;
     DWORD n = 0;
     LARGE_INTEGER size;
-    uint8_t *b = HeapAlloc(GetProcessHeap(), 0, HEAD);
+    uint8_t *b = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, HEAD);
     HANDLE f = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     if (b && f != INVALID_HANDLE_VALUE && ReadFile(f, b, HEAD, &n, NULL) && GetFileSizeEx(f, &size) && n >= 0x400 && b[0] == 'M' && b[1] == 'Z') {
         size_t len = strlen(mark);
@@ -64,7 +66,7 @@ static int version_in(const wchar_t *file, const char *mark, int *whole) {
         DWORD pe;
         memcpy(&pe, b + 0x3C, 4);
         if (pe <= n - sizeof(IMAGE_NT_HEADERS32)) {
-            const IMAGE_NT_HEADERS32 *nt = (const void *)(b + pe);
+            const IMAGE_NT_HEADERS32 *nt = (const IMAGE_NT_HEADERS32 *)(b + pe);
             const IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
             ULONGLONG end = 0;
             unsigned i = 0, count = nt->FileHeader.NumberOfSections;
@@ -175,13 +177,13 @@ static void addon_update(void) {
     else say("update: DLSS add-on version %d installed from the Steam Workshop (was %d, %d files)", theirs, mine, copied + 1);
 }
 
-void update_check(void) {
+extern "C" void update_check(void) {
     wchar_t ws[MAX_PATH];
     // a new DLL first: the add-on's new files may need it, so they follow at the next start, when it runs
     if (!self_update(workshop(ws, FIX_ITEM L"dinput8.dll"))) addon_update();
 }
 
-void launcher_check(void) {
+extern "C" void launcher_check(void) {
     wchar_t ca[MAX_PATH], manager[MAX_PATH], cmd[MAX_PATH * 3];
     if (!in_game_dir(L"Rome2.exe") || ini_int(L"mod", L"launcher", 1) == 2) return;
     if (!there(path(ca, g_dir, L"launcher\\launcher.exe")) || version_in(ca, MANAGER, NULL)) return;   // no launcher here, or the Mod Manager already
@@ -191,7 +193,8 @@ void launcher_check(void) {
         return;
     }
     _snwprintf(cmd, MAX_PATH * 3, L"\"%ls\" --install \"%ls\"", manager, g_dir);
-    STARTUPINFOW si = {.cb = sizeof si};
+    STARTUPINFOW si = {};
+    si.cb = sizeof si;
     PROCESS_INFORMATION pi;
     if (!CreateProcessW(manager, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, g_dir, &si, &pi)) {
         say("launcher: could not run Total War Mod Manager's install (error %lu)", GetLastError());
