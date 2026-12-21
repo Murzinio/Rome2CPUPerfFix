@@ -10,18 +10,19 @@ startup and that patches the engine in memory. No game files are changed.
 | Phase | Status | Completion criteria |
 |---|---|---|
 | 0 · Baseline | 🟧 Blocked (historical Steam-only evidence; three-build deferred to release) | Reproduce the original DLL and record test results |
-| 1 · Build infrastructure | 🟧 Blocked (historical Steam-only evidence; current runtime validation pending) | Verify mixed C/C++23 builds and mutation tests |
-| 2 · Pilot | 🟦 In progress (pilot pattern accepted; full combined runtime suite still pending) | Port `tilescan` 1:1 and catch all five mutations |
-| 3 · Full 1:1 port | 🟦 In progress (24 of 24 ports integrated at `692c454`; runtime suite, loader/contract and release/live-game checks pending) | Account for all 24 modules and verify behaviour in game |
+| 1 · Build infrastructure | 🟧 Blocked (historical Steam-only evidence; full 24-port runtime suite in progress) | Verify mixed C/C++23 builds and mutation tests |
+| 2 · Pilot | 🟦 In progress (pilot pattern accepted; full combined runtime suite still in progress) | Port `tilescan` 1:1 and catch all five mutations |
+| 3 · Full 1:1 port | 🟦 In progress (24 of 24 ports integrated at `692c454`; Steam loader/contract checks passed; full runtime suite in progress; live-game and beta/GOG checks pending) | Account for all 24 modules and verify behaviour in game |
 | 4 · Modernization | ⬜ Pending | Apply modern C++ where useful and recheck against the verified port |
 
 ## Downloads
 
 Download the ready-made DLL:
 - Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3826423359 (after subscribing, run `install.bat` in the mod's folder)
-- or build it yourself (below), or take it from the latest run under **Actions**
+- or build it yourself (below)
 
-Created with AI assistance.
+Upstream credit:
+Created with the help of AI (Claude by Anthropic). Tested in game by JGdaCaesar.
 
 The mod does not appear in the game launcher's mod list: it is a DLL in the game folder, not a `.pack` mod. It is
 active whenever `dinput8.dll` is in the game folder; the STATUS lines in `rome2fix.log` show which fixes are on.
@@ -120,7 +121,7 @@ official release (checksum pinned). The run then compares the SHA-256 of that DL
 [dinput8.dll.sha256](dinput8.dll.sha256), the upstream released C hash, and fails if they differ.
 CI still checks that upstream digest and will reject the changed C++ fork DLL; neither CI nor the
 digest was edited for the migration. Open the latest run under **Actions**: its summary shows both
-hashes, and the DLL itself can be downloaded there. Builds also carry a signed build attestation
+hashes. Builds also carry a signed build attestation
 (`gh attestation verify dinput8.dll -R JSa25/Rome2CPUPerfFix`).
 
 The Nexus Mods file is uploaded by [.github/workflows/nexus.yml](.github/workflows/nexus.yml) (started by hand):
@@ -142,8 +143,11 @@ supplies the private DLL copy used by the late/normal loader checks and the defa
 location; set `PACK=` to override that pack file. The opt-in run verifies the Steam column of each
 committed site table without writing anything, runs every test and broken copy once on the Steam file,
 and skips the beta / GOG fixture checks and loader modes. The default remains the strict three-build
-run; three-build validation is deferred to release. The 24-port runtime suite and loader/contract
-checks are pending, as are live campaign/battle and beta/GOG release validation.
+run; three-build validation is deferred to release. At `692c454`, the 24-port build passed all five
+Steam loader modes (mapped, ini, again, late, normal) and the 2.4 contract checks in mapped/ini/normal
+modes (STATUS, marker 25, all five old exports retained, nine total). The cull clean test passed with
+12/12 mutations caught. The full module suite is still in progress; live campaign/battle and beta/GOG
+release validation remain pending.
 
 ## License
 

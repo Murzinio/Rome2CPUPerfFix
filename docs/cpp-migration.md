@@ -351,18 +351,22 @@ integration results, not phase verification.
   `_DllMain@12`, the same 9 exports and the same 5 import DLLs (`ntdll.dll`,
   `KERNEL32.dll`, `USER32.dll`, `ADVAPI32.dll`, `GDI32.dll`), and no startup
   constructors.
+- At `692c454`, all five Steam loader modes passed (mapped, ini, again, late,
+  normal). The 2.4 contract checks passed in mapped/ini/normal modes: STATUS
+  blocks matched, version marker 25, all five old exports retained, nine total.
 - For a current Steam-only run, set `GAME=` to the Steam `empire.retail.dll`
   and `STEAMDIR=` to the Steam game folder. `STEAMDIR` supplies the private
   loader DLL copy and the default `data\data.pack`; `PACK=` overrides the pack.
 - C++ addon: 24/24 caught. Mutation 19 is an intentional missing assembly
   argument case and causes an exception, which is the expected catch.
+- C++ cull: clean test passed; 12/12 mutations caught.
 - The accepted pilot pattern is explicit C linkage, internal asm labels, direct
   casts, constant-initialized fallback wrappers and the helper shim described
   in phase 2.
 - The earlier `bd674ab` loader/contract results below are historical for that
-  snapshot, not results for the 24-port integration. The current runtime suite
-  and 24-port loader/contract checks are pending. Live campaign/battle and
-  beta/GOG release validation are deferred.
+  snapshot, not results for the 24-port integration. The full 24-port module
+  suite is still in progress. Live campaign/battle and beta/GOG release
+  validation remain pending.
 
 No phase completion is claimed beyond this evidence.
 
