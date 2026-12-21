@@ -15,6 +15,7 @@
 //   it (< 0.35 m, same shader kind): found on the GPU. Its last bones: the same row in last frame's copy of the texture.
 // - Trees and plants sway by the game's wind code, a function of the time (camera block c26.x) and the wind block (VS
 //   cb1, 32 bytes): redrawn at this frame's and the last frame's time, without history of their own.
+#define CINTERFACE  // the C COM interface: this file's ID3D11Device_*/IUnknown_* calls are the C macros
 #include "addon.h"
 #include <d3d11_1.h>
 #include "base.h"
@@ -90,7 +91,7 @@ void fgm_layout_created(const void *layout, const D3D11_INPUT_ELEMENT_DESC *e, U
         if (nth == LAYOUTS / 2 + 1) say("motion pass: %d input layouts recorded - models loaded from now get the camera's motion only", LAYOUTS / 2);
         return;
     }
-    Layout *L = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *L);
+    Layout *L = (Layout *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *L);
     if (!L) return;
     L->game = (void *)layout, L->kind = kind, L->n = n;
     memcpy(L->e, e, n * sizeof *e);
@@ -178,7 +179,7 @@ static void release_draws(void) {
 // the first bytes of the game's VS block in slot, if it is at least that big, into ours
 static int block(ID3D11DeviceContext *c, UINT slot, UINT bytes, ID3D11Buffer *to, int *have) {
     ID3D11Buffer *cb = NULL;
-    D3D11_BUFFER_DESC bd = {0};
+    D3D11_BUFFER_DESC bd = {};
     if (*have) return 1;
     ID3D11DeviceContext_VSGetConstantBuffers(c, slot, 1, &cb);
     if (cb) ID3D11Buffer_GetDesc(cb, &bd);
@@ -243,7 +244,8 @@ void fgm_draw(ID3D11DeviceContext *c, UINT idx, UINT inst, UINT start_idx, INT b
     ID3D11InputLayout_Release(il);   // the table holds one
     Layout *L = lay_find(il);
     if (!L) return;
-    Draw d = {.lay = L, .idx = idx, .inst = inst, .start = start_idx, .base = base_v, .rec = start_inst};
+    Draw d = {};   // the rest zero: vb, ib, st, of, ioff, ifmt, fill
+    d.lay = L; d.idx = idx; d.inst = inst; d.start = start_idx; d.base = base_v; d.rec = start_inst;
     ID3D11DeviceContext_IAGetIndexBuffer(c, &d.ib, &d.ifmt, &d.ioff);
     if (!d.ib) return;
     if (L->kind <= SKIN4) skin_draw(c, &d);
@@ -271,7 +273,7 @@ static int depth_view(ID3D11Resource *depth) {   // a read-only view of the game
     REL(m_dsv);
     m_depth = depth;
     D3D11_RESOURCE_DIMENSION dim = D3D11_RESOURCE_DIMENSION_UNKNOWN;
-    D3D11_TEXTURE2D_DESC td = {0};
+    D3D11_TEXTURE2D_DESC td = {};
     if (depth) ID3D11Resource_GetType(depth, &dim);
     if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D) ID3D11Texture2D_GetDesc((ID3D11Texture2D *)depth, &td);
     D3D11_DEPTH_STENCIL_VIEW_DESC dvd = {DXGI_FORMAT_UNKNOWN, D3D11_DSV_DIMENSION_TEXTURE2D, D3D11_DSV_READ_ONLY_DEPTH, {{0}}};
@@ -284,7 +286,7 @@ static int depth_view(ID3D11Resource *depth) {   // a read-only view of the game
 
 // the copy of the animation texture the last frame's bones come from: 1 when it is that of this frame's texture's kind
 static int prev_anim_fits(void) {
-    D3D11_TEXTURE2D_DESC a, b = {0};
+    D3D11_TEXTURE2D_DESC a, b = {};
     ID3D11Texture2D_GetDesc((ID3D11Texture2D *)m_anim_res, &a);
     if (m_prev_anim) ID3D11Texture2D_GetDesc(m_prev_anim, &b);
     if (m_prev_anim && a.Width == b.Width && a.Height == b.Height && a.Format == b.Format && a.MipLevels == b.MipLevels && a.ArraySize == b.ArraySize)
@@ -414,8 +416,8 @@ static ID3D11Buffer *buffer(UINT size, UINT bind, UINT misc) {
 }
 static ID3D11Buffer *raw(UINT size, UINT bind, ID3D11ShaderResourceView **srv, ID3D11UnorderedAccessView **uav) {
     ID3D11Buffer *b = buffer(size, bind, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS);
-    D3D11_SHADER_RESOURCE_VIEW_DESC sd = {DXGI_FORMAT_R32_TYPELESS, D3D11_SRV_DIMENSION_BUFFEREX, .BufferEx = {0, size / 4, D3D11_BUFFEREX_SRV_FLAG_RAW}};
-    D3D11_UNORDERED_ACCESS_VIEW_DESC ud = {DXGI_FORMAT_R32_TYPELESS, D3D11_UAV_DIMENSION_BUFFER, .Buffer = {0, size / 4, D3D11_BUFFER_UAV_FLAG_RAW}};
+    D3D11_SHADER_RESOURCE_VIEW_DESC sd = {.Format = DXGI_FORMAT_R32_TYPELESS, .ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX, .BufferEx = {0, size / 4, D3D11_BUFFEREX_SRV_FLAG_RAW}};
+    D3D11_UNORDERED_ACCESS_VIEW_DESC ud = {.Format = DXGI_FORMAT_R32_TYPELESS, .ViewDimension = D3D11_UAV_DIMENSION_BUFFER, .Buffer = {0, size / 4, D3D11_BUFFER_UAV_FLAG_RAW}};
     if (b && srv && FAILED(ID3D11Device_CreateShaderResourceView(m_dev, (ID3D11Resource *)b, &sd, srv))) *srv = NULL;
     if (b && uav && FAILED(ID3D11Device_CreateUnorderedAccessView(m_dev, (ID3D11Resource *)b, &ud, uav))) *uav = NULL;
     return b;
@@ -435,7 +437,7 @@ int fgm_init(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Texture2D *vecto
         REL(of);
     }
     ID3D11Device1 *d1 = NULL;
-    if (FAILED(ID3D11Device_QueryInterface(dev, &IID_dev1, (void **)&d1)) || FAILED(ID3D11DeviceContext_QueryInterface(ctx, &IID_ctx1, (void **)&m_ctx1))) {
+    if (FAILED(ID3D11Device_QueryInterface(dev, IID_dev1, (void **)&d1)) || FAILED(ID3D11DeviceContext_QueryInterface(ctx, IID_ctx1, (void **)&m_ctx1))) {
         REL(d1);
         say("motion pass: no D3D11.1 device - off");
         return fgm_release(), 0;
@@ -443,7 +445,7 @@ int fgm_init(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Texture2D *vecto
     // the game's device is single-threaded: a state of its own must say so, or it is refused (0x80070057)
     D3D_FEATURE_LEVEL fl = ID3D11Device_GetFeatureLevel(dev);
     UINT one = ID3D11Device_GetCreationFlags(dev) & D3D11_CREATE_DEVICE_SINGLETHREADED ? D3D11_1_CREATE_DEVICE_CONTEXT_STATE_SINGLETHREADED : 0;
-    HRESULT hr = ID3D11Device1_CreateDeviceContextState(d1, one, &fl, 1, D3D11_SDK_VERSION, &IID_dev, NULL, &m_state);
+    HRESULT hr = ID3D11Device1_CreateDeviceContextState(d1, one, &fl, 1, D3D11_SDK_VERSION, IID_dev, NULL, &m_state);
     REL(d1);
     if (FAILED(hr)) {
         say("motion pass: no device context state of its own (0x%08lx) - off", (unsigned long)hr);
@@ -465,13 +467,15 @@ int fgm_init(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Texture2D *vecto
          SUCCEEDED(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)vectors, NULL, &m_rtv));
     D3D11_SAMPLER_DESC sd = {D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP,
                              0, 1, D3D11_COMPARISON_NEVER, {0, 0, 0, 0}, 0, D3D11_FLOAT32_MAX};
-    D3D11_DEPTH_STENCIL_DESC dd = {TRUE, D3D11_DEPTH_WRITE_MASK_ZERO, D3D11_COMPARISON_EQUAL, FALSE, 0, 0, {1, 1, 1, 8}, {1, 1, 1, 8}};
+    D3D11_DEPTH_STENCIL_DESC dd = {TRUE, D3D11_DEPTH_WRITE_MASK_ZERO, D3D11_COMPARISON_EQUAL, FALSE, 0, 0,
+                                   {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_COMPARISON_ALWAYS},
+                                   {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_COMPARISON_ALWAYS}};
     D3D11_RASTERIZER_DESC rd = {D3D11_FILL_SOLID, D3D11_CULL_NONE, FALSE, 0, 0, 0, TRUE, FALSE, FALSE, FALSE};
     ok = ok && SUCCEEDED(ID3D11Device_CreateSamplerState(dev, &sd, &m_point)) && SUCCEEDED(ID3D11Device_CreateDepthStencilState(dev, &dd, &m_dss)) &&
          SUCCEEDED(ID3D11Device_CreateRasterizerState(dev, &rd, &m_rs));
     HANDLE heap = GetProcessHeap();
-    ok = ok && (m_draw = HeapAlloc(heap, 0, (DRAWS + WDRAWS) * sizeof *m_draw)) && (m_cls = HeapAlloc(heap, 0, RECS * sizeof *m_cls)) &&
-         (m_wh = HeapAlloc(heap, HEAP_ZERO_MEMORY, WHASH * sizeof *m_wh));
+    ok = ok && (m_draw = (Draw *)HeapAlloc(heap, 0, (DRAWS + WDRAWS) * sizeof *m_draw)) && (m_cls = (UINT *)HeapAlloc(heap, 0, RECS * sizeof *m_cls)) &&
+         (m_wh = (decltype(m_wh))HeapAlloc(heap, HEAP_ZERO_MEMORY, WHASH * sizeof *m_wh));
     if (!ok) {
         say("motion pass: shaders / buffers not made - off");
         return fgm_release(), 0;
