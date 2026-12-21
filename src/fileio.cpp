@@ -38,7 +38,19 @@ static size_t g_user_len;
 
 // What the game's imports pointed at before: Windows, or another hook. Windows' own until the hooks are in, so a call
 // that comes through a hook while they go in finds its way.
-static struct {
+// Their initial values are the addresses of the seven wrappers below, constant-initialized: the imports' own addresses
+// would need a runtime constructor, and the -nostdlib DLL never runs the .ctors one would land in (a thread could
+// enter a hook before, or without, fileio_install's assignment and call a NULL).
+static HANDLE WINAPI windows_CreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD how, DWORD flags, HANDLE tmpl) {
+    return CreateFileW(name, access, share, sa, how, flags, tmpl);
+}
+static BOOL WINAPI windows_ReadFile(HANDLE h, LPVOID to, DWORD n, LPDWORD got, LPOVERLAPPED ov) { return ReadFile(h, to, n, got, ov); }
+static DWORD WINAPI windows_SetFilePointer(HANDLE h, LONG lo, PLONG hi, DWORD how) { return SetFilePointer(h, lo, hi, how); }
+static BOOL WINAPI windows_SetFilePointerEx(HANDLE h, LARGE_INTEGER by, PLARGE_INTEGER now, DWORD how) { return SetFilePointerEx(h, by, now, how); }
+static BOOL WINAPI windows_CloseHandle(HANDLE h) { return CloseHandle(h); }
+static BOOL WINAPI windows_WriteFile(HANDLE h, LPCVOID from, DWORD n, LPDWORD done, LPOVERLAPPED ov) { return WriteFile(h, from, n, done, ov); }
+static BOOL WINAPI windows_SetEndOfFile(HANDLE h) { return SetEndOfFile(h); }
+static constinit struct {
     HANDLE(WINAPI *CreateFileW)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
     BOOL(WINAPI *ReadFile)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
     DWORD(WINAPI *SetFilePointer)(HANDLE, LONG, PLONG, DWORD);
@@ -46,7 +58,7 @@ static struct {
     BOOL(WINAPI *CloseHandle)(HANDLE);
     BOOL(WINAPI *WriteFile)(HANDLE, LPCVOID, DWORD, LPDWORD, LPOVERLAPPED);
     BOOL(WINAPI *SetEndOfFile)(HANDLE);
-} win = {CreateFileW, ReadFile, SetFilePointer, SetFilePointerEx, CloseHandle, WriteFile, SetEndOfFile};
+} win = {windows_CreateFileW, windows_ReadFile, windows_SetFilePointer, windows_SetFilePointerEx, windows_CloseHandle, windows_WriteFile, windows_SetEndOfFile};
 
 // The buffered file behind h, locked; NULL when h is not one (nearly every call: one read of g_open).
 static struct file *held(HANDLE h) {
@@ -209,7 +221,7 @@ static HANDLE WINAPI my_CreateFileW(LPCWSTR name, DWORD access, DWORD share, LPS
         for (int i = 0; i < FILES; i++) {   // a free slot; none: this file is read as before
             f = &g->f[i];
             if (g->h[i] || !TryAcquireSRWLockExclusive(&f->lock)) continue;
-            int free_ = !g->h[i] && (f->buf || (f->buf = VirtualAlloc(NULL, BUF, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)));
+            int free_ = !g->h[i] && (f->buf || (f->buf = (uint8_t *)VirtualAlloc(NULL, BUF, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)));
             if (free_) {
                 f->pos = f->len = 0;   // a new handle is at the start of its file
                 memcpy(f->id, id, sizeof id);
@@ -223,15 +235,15 @@ static HANDLE WINAPI my_CreateFileW(LPCWSTR name, DWORD access, DWORD share, LPS
     return h;
 }
 
-int fileio_install(void) {
+extern "C" int fileio_install(void) {
     static const char *const name[7] = {"CreateFileW", "ReadFile", "SetFilePointer", "SetFilePointerEx", "CloseHandle", "WriteFile", "SetEndOfFile"};
-    void *const mine[7] = {my_CreateFileW, my_ReadFile, my_SetFilePointer, my_SetFilePointerEx, my_CloseHandle, my_WriteFile, my_SetEndOfFile};
+    void *const mine[7] = {(void *)my_CreateFileW, (void *)my_ReadFile, (void *)my_SetFilePointer, (void *)my_SetFilePointerEx, (void *)my_CloseHandle, (void *)my_WriteFile, (void *)my_SetEndOfFile};
     void **was = (void **)&win, *old;
     // where the game's own path (the shell's AppData folder, "The Creative Assembly\", "Rome2\") normally is; with its
     // registry value HomePath or its appdata_folder switch the folder is another one and nothing is buffered
     DWORD n = GetEnvironmentVariableW(L"APPDATA", g_user, MAX_PATH);
     if (!n || n >= MAX_PATH - 40) return say("file I/O fix: APPDATA not found - not installed"), 0;
-    struct files *files = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *files);
+    struct files *files = (struct files *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *files);
     if (!files) return say("file I/O fix: no memory - not installed"), 0;
     wcscat(g_user, L"\\The Creative Assembly\\Rome2\\");
     g_user_len = wcslen(g_user);
