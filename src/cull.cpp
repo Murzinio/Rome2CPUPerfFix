@@ -26,8 +26,10 @@
 #include "base.h"
 #include "cull.sites.h"
 
+extern "C" {
 volatile LONG g_partcull_on;       // the loader's culling_choose: [tuning] culling=, the F8 panel (off until it decides)
 float g_partcull_px = 22.0f;       // the threshold of the choice (16 light, 22 normal, 28 strong)
+}
 #define HEAD_PX 9.0f               // the most without pop-in in game (Attila): above it a bare head shows where a helmet was
 // The thresholds' unit as they were tuned in game: a part 1 m across, 1 m away, at the default field of view = 2607
 // (2160 / (2 tan 22.5 deg)). The same at every screen resolution, so the look does not change with the screen.
@@ -46,18 +48,19 @@ __attribute__((noinline)) static struct counts *my_counts(void) {   // a thread'
     return t_counts = &g_counts[(unsigned)(InterlockedIncrement(&g_threads) - 1) % SLOTS];
 }
 
-void partcull_counts(unsigned *parts, unsigned *skipped) {
+extern "C" void partcull_counts(unsigned *parts, unsigned *skipped) {
     *parts = *skipped = 0;
     for (int i = 0; g_counts && i < SLOTS; i++) *parts += g_counts[i].parts, *skipped += g_counts[i].skipped;
 }
 // parts of animated models that came with a distance of the caller's choosing, which are left alone
-unsigned partcull_forced(void) {
+extern "C" unsigned partcull_forced(void) {
     unsigned n = 0;
     for (int i = 0; g_counts && i < SLOTS; i++) n += g_counts[i].forced;
     return n;
 }
 
 // 1: this part is not drawn. frame: the game function's stack pointer as it is between its calls.
+static int cull_skip(const uint8_t *part, const uint8_t *frame, const uint8_t *params) __attribute__((regparm(3))) asm("_cull_skip");   // the stub's asm calls _cull_skip: keep the C symbol spelling
 __attribute__((regparm(3), used)) static int cull_skip(const uint8_t *part, const uint8_t *frame, const uint8_t *params) {
     struct counts *c = t_counts ? t_counts : my_counts();
     c->parts++;
@@ -80,7 +83,9 @@ __attribute__((regparm(3), used)) static int cull_skip(const uint8_t *part, cons
 
 // Entered with edx = the level, ecx = the part's index (loop 1), eax = the level's part array, ecx = the index (loop 2),
 // as the replaced instructions found them; nothing is pushed on the frame at either.
+extern "C" {
 void *g_cull_back1, *g_cull_next1, *g_cull_back2, *g_cull_next2;
+}
 __attribute__((naked)) static void cull_stub1(void) {
     __asm__("movl 0x24(%edx), %eax\n movl (%eax,%ecx,4), %esi\n movl %esi, %eax\n movl 0x38(%esp), %ecx\n movl %esp, %edx\n call _cull_skip\n"
             "testl %eax, %eax\n jnz 1f\n jmp *_g_cull_back1\n"
@@ -92,18 +97,18 @@ __attribute__((naked)) static void cull_stub2(void) {
             "1: jmp *_g_cull_next2\n");
 }
 
-int cull_install(void) {
+extern "C" int cull_install(void) {
     uint8_t *f = site(&S_add_instance), *end = site(&S_add_inst_end);
     if (!f || !end || end != f + 0x53 || !site(&S_part_box)) return 0;   // site() has said why (two stretches of one function)
-    g_counts = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, SLOTS * sizeof *g_counts);
+    g_counts = (struct counts *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, SLOTS * sizeof *g_counts);
     if (!g_counts) return say("unit detail cull: no memory - not installed"), 0;
     g_none = **(uint32_t **)(f + 0xEC);   // ucomiss xmm0, [none] at +0xE9
     g_cull_back1 = f + 0x436, g_cull_next1 = f + 0xA24;
     g_cull_back2 = f + 0xA6A, g_cull_next2 = f + 0x113E;
     // replaced: mov eax,[edx+24h]; mov esi,[eax+ecx*4] (6 bytes) and mov edx,[esp+74h]; mov esi,[eax+ecx*4] (7 bytes):
     // no relative operand, no relocation, no jump into them (live.py)
-    jump(f + 0x430, cull_stub1, 6);
-    jump(f + 0xA63, cull_stub2, 7);
+    jump(f + 0x430, (void *)cull_stub1, 6);
+    jump(f + 0xA63, (void *)cull_stub2, 7);
     say("unit detail cull on: small parts of far-away soldiers are not drawn (helmets and heads are kept longer)");
     return 1;
 }
