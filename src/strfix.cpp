@@ -116,11 +116,11 @@ extern "C" int strfix_install(void) {
     int ok = eq && as && site(&S_str_assign2) == as + 0x25 && as[0x20] == 0xE8 && alloc && call_target(as + 0x20) == alloc && pf && site(&S_str_compare);
     for (int i = 0; i < 8; i++) ok = ok && calls[i];
     if (!ok) return say("string functions: the game's code is not the known one - string fix not installed"), 0;   // all or none
-    g_empty = *(char **)(as + 0x0F), g_alloc = (char *(__cdecl *)(unsigned, unsigned))(uintptr_t)alloc, g_term = *(const char **)(as + 0x61);
-    g_free = (void(__thiscall *)(str *))(uintptr_t)call_target(pf + 0x42);
-    jump(eq, (void *)(uintptr_t)my_equal, 8);    // mov eax,[esp+4]; mov edx,[esp+8]
-    jump(as, (void *)(uintptr_t)my_assign, 5);   // push esi; mov esi,ecx; mov eax,[esi]
-    for (int i = 0; i < 8; i++) call_to(calls[i] + at[i], i < 6 ? (void *)(uintptr_t)my_compare : (void *)(uintptr_t)my_pair_find);
+    g_empty = *(char **)(as + 0x0F), g_alloc = (char *(__cdecl *)(unsigned, unsigned))alloc, g_term = *(const char **)(as + 0x61);
+    g_free = (void(__thiscall *)(str *))call_target(pf + 0x42);
+    jump(eq, (void *)my_equal, 8);    // mov eax,[esp+4]; mov edx,[esp+8]
+    jump(as, (void *)my_assign, 5);   // push esi; mov esi,ecx; mov eax,[esi]
+    for (int i = 0; i < 8; i++) call_to(calls[i] + at[i], i < 6 ? (void *)my_compare : (void *)my_pair_find);
     say("string fix installed: equality, compare, assign and pair search use 16-byte compares / memcpy");
     return 1;
 }
