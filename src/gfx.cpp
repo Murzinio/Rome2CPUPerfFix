@@ -20,6 +20,7 @@
 //@ gfx_c_drawi   0x1489740 0x7E
 //@ gfx_c_drawii  0x1489930 0x89
 //@ gfx_c_drawn   0x1489BF0 0x7E
+#define CINTERFACE   // COM interfaces as C structs with lpVtbl (COBJMACROS + the pointer casts below match the C ABI)
 #include "gfx.h"
 #include "gfx.sites.h"
 
@@ -28,7 +29,9 @@ static void **g_rtable;              // the D3D11 renderer's function table
 static void **g_slot[GFX_METHODS];   // each method's entry in its table
 static uint8_t *g_fn[GFX_METHODS];   // the game's own methods
 static void (*g_gone[8])(void);
+extern "C" {
 void *g_gfx_shutdown;                // the game's shutdown (not static: the stub's assembly names it)
+}
 
 uint8_t *gfx_renderer(void) {
     uint8_t *r = g_renderer ? *g_renderer : NULL;
@@ -73,6 +76,7 @@ int gfx_on_device_gone(void (*f)(void)) {
         if (!g_gone[i]) return g_gone[i] = f, 1;
     return 0;
 }
+static void gone(void) asm("_gone");   // forward declaration: gone_stub's asm calls _gone directly, keep that label
 __attribute__((used)) static void gone(void) {
     for (int i = 0; i < 8 && g_gone[i]; i++) g_gone[i]();
 }
@@ -99,7 +103,7 @@ int gfx_install(void) {
     g_rtable = rtable;
     g_renderer = *(uint8_t ***)(present + 0xA9);
     g_gfx_shutdown = call_target(thunk);   // a jmp rel32 has its target where a call has it
-    jump(thunk, gone_stub, 5);
-    call_to(dtor + 0x3B, gone_stub);
+    jump(thunk, (const void *)gone_stub, 5);
+    call_to(dtor + 0x3B, (const void *)gone_stub);
     return 1;
 }
