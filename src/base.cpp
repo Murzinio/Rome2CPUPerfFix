@@ -7,7 +7,7 @@ uint8_t *g_game;
 int g_build, g_gog;
 HANDLE g_log;
 
-static const IMAGE_NT_HEADERS32 *headers(void) { return (const void *)(g_game + ((const IMAGE_DOS_HEADER *)g_game)->e_lfanew); }
+static const IMAGE_NT_HEADERS32 *headers(void) { return (const IMAGE_NT_HEADERS32 *)(g_game + ((const IMAGE_DOS_HEADER *)g_game)->e_lfanew); }
 
 void game_is(HMODULE m) {
     g_game = (uint8_t *)m;
@@ -39,13 +39,13 @@ void say(const char *fmt, ...) {
 // relocation table lists (both builds are linked for 0x10000000 and are moved at every start), so that is taken off.
 static uint32_t code_hash(uint32_t rva, uint32_t len) {
     const IMAGE_NT_HEADERS32 *nt = headers();
-    uint8_t *b = rva + len <= nt->OptionalHeader.SizeOfImage ? HeapAlloc(GetProcessHeap(), 0, len) : NULL;
+    uint8_t *b = rva + len <= nt->OptionalHeader.SizeOfImage ? (uint8_t *)HeapAlloc(GetProcessHeap(), 0, len) : NULL;
     if (!b) return 0;
     memcpy(b, g_game + rva, len);
     uint32_t delta = (uint32_t)(uintptr_t)g_game - 0x10000000u;
     const IMAGE_DATA_DIRECTORY *d = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
     for (uint32_t off = 0; off + 8 <= d->Size;) {
-        const IMAGE_BASE_RELOCATION *r = (const void *)(g_game + d->VirtualAddress + off);
+        const IMAGE_BASE_RELOCATION *r = (const IMAGE_BASE_RELOCATION *)(g_game + d->VirtualAddress + off);
         if (r->SizeOfBlock < 8) break;
         if (r->VirtualAddress + 0x1000 > rva && r->VirtualAddress < rva + len)
             for (const WORD *e = (const WORD *)(r + 1), *end = (const WORD *)((const uint8_t *)r + r->SizeOfBlock); e < end; e++) {
@@ -95,7 +95,7 @@ void jump(void *at, const void *to, unsigned len) {
     uint8_t b[16];
     memset(b, 0x90, sizeof b);   // the rest of the replaced instructions: never run
     b[0] = 0xE9;
-    rel32(b, at, to);
+    rel32(b, (const uint8_t *)at, to);
     poke(at, b, len);
 }
 
@@ -103,7 +103,7 @@ void *stub(const void *code, unsigned n) {
     static uint8_t *arena;
     static unsigned used;
     enum { SIZE = 0x10000 };
-    if (!arena) arena = VirtualAlloc(NULL, SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    if (!arena) arena = (uint8_t *)VirtualAlloc(NULL, SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     if (!arena || used + n > SIZE) return NULL;
     uint8_t *p = arena + used;
     used += (n + 15) & ~15u;
@@ -112,7 +112,7 @@ void *stub(const void *code, unsigned n) {
 }
 
 void *detour(void *at, const void *to, unsigned len) {
-    uint8_t *t = stub(at, len + 5);
+    uint8_t *t = (uint8_t *)stub(at, len + 5);
     if (!t) return NULL;
     t[len] = 0xE9;
     rel32(t + len, t + len, (uint8_t *)at + len);
@@ -128,17 +128,17 @@ void *call_target(const void *at) {
 
 void call_to(void *at, const void *to) {
     uint8_t b[5] = {0xE8};
-    rel32(b, at, to);
+    rel32(b, (const uint8_t *)at, to);
     poke(at, b, 5);
 }
 
 void *import_hook(const char *name, void *to) {
     const IMAGE_DATA_DIRECTORY *dd = &headers()->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
     if (!dd->VirtualAddress) return NULL;
-    for (const IMAGE_IMPORT_DESCRIPTOR *d = (const void *)(g_game + dd->VirtualAddress); d->Name; d++) {
+    for (const IMAGE_IMPORT_DESCRIPTOR *d = (const IMAGE_IMPORT_DESCRIPTOR *)(g_game + dd->VirtualAddress); d->Name; d++) {
         if (!d->OriginalFirstThunk) continue;
-        const IMAGE_THUNK_DATA32 *names = (const void *)(g_game + d->OriginalFirstThunk);
-        IMAGE_THUNK_DATA32 *iat = (void *)(g_game + d->FirstThunk);
+        const IMAGE_THUNK_DATA32 *names = (const IMAGE_THUNK_DATA32 *)(g_game + d->OriginalFirstThunk);
+        IMAGE_THUNK_DATA32 *iat = (IMAGE_THUNK_DATA32 *)(g_game + d->FirstThunk);
         for (; names->u1.AddressOfData; names++, iat++) {
             if (IMAGE_SNAP_BY_ORDINAL32(names->u1.Ordinal) ||
                 strcmp((const char *)((const IMAGE_IMPORT_BY_NAME *)(g_game + names->u1.AddressOfData))->Name, name) != 0)
@@ -160,14 +160,16 @@ int paused(int (*busy)(uintptr_t eip), void (*write)(void)) {
     DWORD pid = GetCurrentProcessId(), me = GetCurrentThreadId();
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     if (snap == INVALID_HANDLE_VALUE) return 0;
-    THREADENTRY32 te = {.dwSize = sizeof te};
+    THREADENTRY32 te = {};
+    te.dwSize = sizeof te;
     for (BOOL ok = Thread32First(snap, &te); ok && n < 1024; ok = Thread32Next(snap, &te))
         if (te.th32OwnerProcessID == pid && te.th32ThreadID != me &&
             (th[n] = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID)))
             n++;
     CloseHandle(snap);
     while (stopped < n && clear) {
-        CONTEXT c = {.ContextFlags = CONTEXT_CONTROL};
+        CONTEXT c = {};
+        c.ContextFlags = CONTEXT_CONTROL;
         if (SuspendThread(th[stopped]) == (DWORD)-1) {   // it has ended: out of the list, never resumed
             CloseHandle(th[stopped]);
             th[stopped] = th[--n];
