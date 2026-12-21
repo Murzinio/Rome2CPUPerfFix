@@ -158,9 +158,9 @@ t heap src/heap.c
 broken heap 1 src/heap.c 's|memcpy(q, p, old < n ? old : n);|memcpy(q, p, 0);|'                          # a moved block loses its contents
 broken heap 2 src/heap.c 's|else if (p) game_free(p);|else if (0) game_free(p);|'                        # large blocks are never freed
 broken heap 3 src/heap.c 's|((uintptr_t)n ^ g_key) == ((const uintptr_t \*)p)\[1\] \&\& n|n|'            # a stale write is believed
-broken heap 4 src/heap.c 's|    call_to(realloc_ + 0x2C, my_realloc);||'                                 # pool blocks reach the game's dlrealloc
+broken heap 4 src/heap.c 's|    call_to(realloc_ + 0x2C, \((const void \*)\)\{0,1\}my_realloc);||'      # pool blocks reach the game's dlrealloc
 broken heap 5 src/heap.c 's|(trim + 2) != 0;|(trim + 2) == 0;|'                                          # "game already running" inverted
-broken heap 6 src/heap.c 's|detour(free_, my_free, 8)|detour(free_, my_free, 5)|'                        # the detour cuts an instruction
+broken heap 6 src/heap.c 's|detour(free_, \((const void \*)\)\{0,1\}my_free, 8)|detour(free_, \1my_free, 5)|'   # the detour cuts an instruction
 
 t soundguard src/soundguard.c
 broken soundguard 1 src/soundguard.c 's|if (src >= LOW \&\& dst >= LOW) game_mix|if (1) game_mix|'                     # no guard: the players' crash
