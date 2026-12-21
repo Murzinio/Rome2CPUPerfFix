@@ -66,7 +66,9 @@ static int pool_unmap(void *a, size_t n);
 #pragma GCC diagnostic ignored "-Wunused-but-set-variable"
 #pragma GCC diagnostic ignored "-Wexpansion-to-defined"
 #pragma GCC diagnostic ignored "-Wnull-pointer-arithmetic"
+extern "C" {
 #include "dlmalloc/malloc-2.8.6.c"
+}
 #pragma GCC diagnostic pop
 
 // Which 64 KB of the address space are the pools' (Windows hands memory out in 64 KB units): a free tells a pool block
@@ -83,7 +85,7 @@ static void *pool_map(size_t n) {
 }
 static int pool_unmap(void *a, size_t n) {   // the range can span several VirtualAllocs: each is released whole
     mark(a, n, 0);
-    for (char *p = a; n;) {
+    for (char *p = (char *)a; n;) {
         MEMORY_BASIC_INFORMATION m;
         if (!VirtualQuery(p, &m, sizeof m) || m.BaseAddress != p || m.AllocationBase != p || m.State != MEM_COMMIT || m.RegionSize > n ||
             !VirtualFree(p, 0, MEM_RELEASE))
@@ -105,7 +107,7 @@ static __thread struct cache *t_cache;
 static struct cache *cache(void) {
     if (t_cache || !g_pool[0]) return t_cache;
     DWORD err = GetLastError();   // the game's malloc and free must leave the thread's last error as the game left it
-    if ((t_cache = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *t_cache)))
+    if ((t_cache = (struct cache *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *t_cache)))
         t_cache->pool = g_pool[(unsigned)InterlockedIncrement(&g_threads) % POOLS];
     SetLastError(err);
     return t_cache;
@@ -204,7 +206,7 @@ static void *__cdecl my_realloc(void *p, size_t n) {
         return q;
     }
     if (n <= SMALL && (q = mspace_realloc(g_pool[0], p, n))) return q;
-    if (!(q = game_malloc(n))) return failed("realloc", n), NULL;   // as realloc: the old block stays valid
+    if (!(q = game_malloc(n))) return failed("realloc", n), (void *)NULL;   // as realloc: the old block stays valid
     size_t old = mspace_usable_size(p);
     memcpy(q, p, old < n ? old : n);
     pool_free(p);
@@ -232,18 +234,18 @@ int heap_install(void) {
     QueryPerformanceCounter(&t);
     g_key ^= (uintptr_t)t.QuadPart * 2654435761u ^ (uintptr_t)(t.QuadPart >> 32) ^ GetCurrentProcessId();
     mspace made[POOLS];
-    if (!(g_ours = VirtualAlloc(NULL, 65536, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)))
+    if (!(g_ours = (volatile uint8_t *)VirtualAlloc(NULL, 65536, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)))
         return say("the memory pools could not be set up - the game keeps its own heap"), 0;
     for (int i = 0; i < POOLS; i++)
         if (!(made[i] = create_mspace(0, 1))) return say("the memory pools could not be set up - the game keeps its own heap"), 0;
-    game_malloc = call_target(alloc + 0x10), game_realloc = call_target(realloc_ + 0x2C), game_trim = call_target(verify + 0x64);
-    if (!(game_free = detour(free_, my_free, 8))) return say("the memory pools could not be set up - the game keeps its own heap"), 0;
+    game_malloc = (void *(__cdecl *)(size_t))call_target(alloc + 0x10), game_realloc = (void *(__cdecl *)(void *, size_t))call_target(realloc_ + 0x2C), game_trim = (void (__cdecl *)(void))call_target(verify + 0x64);
+    if (!(game_free = (void (__cdecl *)(void *))detour(free_, (const void *)my_free, 8))) return say("the memory pools could not be set up - the game keeps its own heap"), 0;
     memcpy(g_pool, made, sizeof made);   // the pools exist from here; the detour above sends only game blocks on until then
     // free (above) and realloc first: they take blocks of either heap, so the game's code is consistent after every one
     // of these writes
-    call_to(realloc_ + 0x2C, my_realloc);
-    call_to(verify + 0x64, heap_trim);
-    call_to(alloc + 0x10, my_malloc);
+    call_to(realloc_ + 0x2C, (const void *)my_realloc);
+    call_to(verify + 0x64, (const void *)heap_trim);
+    call_to(alloc + 0x10, (const void *)my_malloc);
     say("memory allocator (heapfix_on.txt): blocks up to 16 KB come from 8 pools (grown in 64 KB pieces like the game's heap, "
         "nothing reserved up front); larger blocks stay on the game's heap");
     return 1;
