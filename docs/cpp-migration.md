@@ -333,10 +333,10 @@ invariant it enforces and rerun the affected tests against the phase 3 reference
       the same acceptance checks. Document deliberate low-level code retained
       for ABI, runtime or performance reasons.
 
-## Current integrated status — `692c454`
+## Current integrated status — `500d20e`
 
 All 24 original C translation units have been mechanically ported 1:1 to C++23,
-independently reviewed and integrated at `692c454`; the pre-existing
+independently reviewed and integrated at `500d20e`; the pre-existing
 `reshade.cpp` is also included. No original C module remains. These are
 integration results, not phase verification.
 
@@ -351,12 +351,12 @@ integration results, not phase verification.
   `_DllMain@12`, the same 9 exports and the same 5 import DLLs (`ntdll.dll`,
   `KERNEL32.dll`, `USER32.dll`, `ADVAPI32.dll`, `GDI32.dll`), and no startup
   constructors.
-- At `692c454`, all five Steam loader modes passed (mapped, ini, again, late,
+- At `500d20e`, all five Steam loader modes passed (mapped, ini, again, late,
   normal). The 2.4 contract checks passed in mapped/ini/normal modes: STATUS
   blocks matched, version marker 25, all five old exports retained, nine total.
 - Steam development validation is complete, but the evidence comes from runs
   split across clean snapshots rather than a single uninterrupted full run:
-  `aec14df` for 20 programs, `ec34e6b` for the addon, and `692c454` for the cull
+  `3797061` for 20 programs, `4aadf4a` for the addon, and `500d20e` for the cull
   and final DLL. The same relevant source inputs as the final tree were
   verified. All 22/22 clean tests passed; all 188 `build.sh` broken invocations
   were caught (187 unique cases because `strfix` mutation 5 is repeated
@@ -372,14 +372,14 @@ integration results, not phase verification.
 - The accepted pilot pattern is explicit C linkage, internal asm labels, direct
   casts, constant-initialized fallback wrappers and the helper shim described
   in phase 2.
-- The earlier `bd674ab` loader/contract results below are historical for that
+- The earlier `e4511ab` loader/contract results below are historical for that
   snapshot, not results for the 24-port integration. Strict beta/GOG release
   validation and the live campaign/battle comparison before modernization remain
   pending.
 
 No phase completion is claimed beyond this evidence.
 
-## Historical integration evidence — snapshot `bd674ab` (not current)
+## Historical integration evidence — snapshot `e4511ab` (not current)
 
 The earlier snapshot had twenty-two of the 24 original C modules reviewed and
 assembled as integration candidates, enumerated from `src/*.cpp` excluding the
@@ -390,16 +390,16 @@ pre-existing `reshade.cpp`: `attrcache`, `base`, `diag`, `fileio`, `frame`,
 Phase 3 was in progress; these were not verified phase completions.
 
 - The baseline Steam panel's 39 mismatches are resolved by the test-only 240 Hz
-  monitor fixture in `02463e9`, matching the original REF hashes. The C++ panel
+  monitor fixture in `e53e324`, matching the original REF hashes. The C++ panel
   candidate passed 15/15 mutations. The cleaned `strfix` passed 8/8; fixed
   `attrcache` passed 6/6, including the seven-thread check with zero differences.
-- Synthetic helper mutation 15 is resolved by `13a1886`; the C++ helper passed
+- Synthetic helper mutation 15 is resolved by `bca2f51`; the C++ helper passed
   20/20 mutations. The C addon test passed with the C++ shim
   (`tests/helper_shim.cpp`).
 - The integrated CPU batch (`frame`, `menuver`, `plugins`, `script`, `diag`,
   `memwatch`, `update`) passed 43/43 mutations. These module tests come from
   separate revisions, NOT a full final suite.
-- At `bd674ab`, both `build.bat` and `build.sh` produced the combined DLL
+- At `e4511ab`, both `build.bat` and `build.sh` produced the combined DLL
   SHA-256 `b9c8e4b8dcf5080eb04c93d4a561cc0e67ee75c81d90d70b8edae238594c137f`
   (482816 bytes); 107 Steam sites matched, all five loader modes passed, and all
   three 2.4 contract checks passed (version marker 25, all five old exports
