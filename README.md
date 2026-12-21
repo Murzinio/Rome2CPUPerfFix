@@ -5,13 +5,13 @@ startup and that patches the engine in memory. No game files are changed.
 
 ## C++23 migration progress
 
-**0 of 5 phases verified** · **0 of 24 C modules ported** · [Migration plan](docs/cpp-migration.md)
+**0 of 5 phases verified** · **9 of 24 C modules ported (integration candidates, not yet phase-verified)** · [Migration plan](docs/cpp-migration.md)
 
 | Phase | Status | Completion criteria |
 |---|---|---|
 | 0 · Baseline | 🟧 Blocked (Steam-only run done; three-build deferred to release; panel WARP failure) | Reproduce the original DLL and record test results |
-| 1 · Build infrastructure | 🟧 Blocked (Steam-only run done; helper mutation 15 not caught; three-build deferred) | Verify mixed C/C++23 builds and mutation tests |
-| 2 · Pilot | ⬜ Pending | Port `tilescan` 1:1 and catch all five mutations |
+| 1 · Build infrastructure | 🟧 Blocked (Steam-only run done; helper mutation 15 resolved at `13a1886`; panel 39 WARP hashes unresolved; three-build deferred) | Verify mixed C/C++23 builds and mutation tests |
+| 2 · Pilot | 🟦 In progress (tilescan ported as an integration candidate; full suite on the combined ports still pending) | Port `tilescan` 1:1 and catch all five mutations |
 | 3 · Full 1:1 port | ⬜ Pending | Account for all 24 modules and verify behaviour in game |
 | 4 · Modernization | ⬜ Pending | Apply modern C++ where useful and recheck against the verified port |
 

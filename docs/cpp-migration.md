@@ -325,6 +325,34 @@ invariant it enforces and rerun the affected tests against the phase 3 reference
       the same acceptance checks. Document deliberate low-level code retained
       for ABI, runtime or performance reasons.
 
+## Integration candidate status (interim — 2026-12-21)
+
+Nine of the 24 C modules are integrated as candidates on the integration
+branch: `tilescan`, `frame`, `plugins`, `memwatch`, `menuver`, `strfix`,
+`soundguard`, `diag` and `update` (`menuver` and `strfix` each include a
+follow-up C++23 cast fix). These are integration candidates, not verified
+phase completions.
+
+- 8 of the 9 current revisions passed the Steam tests and mutations; the
+  cleaned `strfix` runtime rerun is queued. The earlier `strfix` revision
+  passed all 8 distinct mutations.
+- Independent review passed all 9 candidates.
+- Helper mutation 15 is resolved by `13a1886` (clean run, all 20 helper
+  mutations caught); the panel's 39 WARP frame-hash mismatches remain
+  unresolved on this machine.
+- Three-build release validation remains deferred. The full suite, the
+  loader/contract checks and in-game acceptance are still pending on the
+  combined ports.
+- Build check: `build.bat` with the pinned llvm-mingw 20261006 UCRT x86_64
+  toolchain builds the combined DLL. The 9 exports match
+  `src/dinput8.def`; imports remain only `ntdll.dll`, `KERNEL32.dll`,
+  `USER32.dll`, `ADVAPI32.dll` and `GDI32.dll` (no C runtime); there is no
+  `.CRT` section, so no dynamic static constructors were introduced. The
+  DLL digest differs from the released digest, as expected for an interim
+  candidate; no expected-hash update is adopted.
+
+No phase completion is claimed beyond this evidence.
+
 ## Reusable worker brief for the 1:1 port
 
 > Port **one named module** following the reviewed pilot. Own its source and
