@@ -147,7 +147,7 @@ broken tilescan 5 src/tilescan.c 's|^    if (prev) hit(g, prev, run, b);||'     
 
 t round src/round.c
 broken round 1 src/round.c 's|imm = (uint8_t)(8 + b->mode)|imm = 9|'                                             # every roundss rounds down
-broken round 2 src/round.c 's|0x24, c + 2,|0x24, c,|'                                                             # truncate: T's upper half is not the game's
+broken round 2 src/round.c 's|0x24, c + 2,|0x24, c,|; s|0x24, (uint8_t)(c + 2),|0x24, (uint8_t)(c),|'                                                             # truncate: T's upper half is not the game's
 broken round 3 src/round.c 's|memcmp(p, want, b->len) == 0 \&\& ||'                                               # a block another part has written into is rewritten
 broken round 4 src/round.c 's#GetThreadId(h) == GetCurrentThreadId() || !game_thread(h)#GetThreadId(h) == GetCurrentThreadId()#'   # a thread that is not the game's puts the blocks back
 broken round 5 src/round.c 's|wait_ms\[4\] = {0, 2, 5, 11}|wait_ms[4] = {0, 0, 0, 0}|'                            # four reads at once: one look decides
@@ -209,7 +209,7 @@ broken gfx 2 src/gfx.c 's|\&\& \*(void \*\*)(r + 0x138) ? r : NULL;|? r : NULL;|
 broken gfx 3 src/gfx.c 's|r \&\& \*(void \*\*\*)r == g_rtable \&\& |r \&\& |' -ld3d11 -ldxgi -ldxguid                           # another of the game's renderers taken for the D3D11 one
 broken gfx 4 src/gfx.c 's|pushal\\n pushfl\\n call _gone\\n|pushal\\n pushfl\\n|' -ld3d11 -ldxgi -ldxguid                            # the parts are not told that the device goes
 broken gfx 5 src/gfx.c 's|{0x134, 0x84, 0x88, 0x8C, 0x90}|{0x134, 0x84, 0x8C, 0x88, 0x90}|' -ld3d11 -ldxgi -ldxguid                  # two draw methods taken for each other
-broken gfx 6 src/gfx.c 's|    call_to(dtor + 0x3B, gone_stub);||' -ld3d11 -ldxgi -ldxguid                                               # at exit (the destructor's way in) the parts are not told
+broken gfx 6 src/gfx.c 's|    call_to(dtor + 0x3B, \((const void \*)\)\{0,1\}gone_stub);||' -ld3d11 -ldxgi -ldxguid                                               # at exit (the destructor's way in) the parts are not told
 broken gfx 7 src/gfx.c 's|    if (!c) ID3D11Device_GetImmediateContext|    if (0) ID3D11Device_GetImmediateContext|' -ld3d11 -ldxgi -ldxguid   # Attila 7.7: the empty context field given out (crash)
 broken gfx 8 src/gfx.c 's|, ID3D11DeviceContext_Release(c);|;|' -ld3d11 -ldxgi -ldxguid                                                # the fallback keeps a reference to the game's context
 
