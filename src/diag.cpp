@@ -35,8 +35,8 @@
 #include <cpuid.h>
 
 enum { MAX_RECORDS = 8 };   // a session: the first ones are what matters, and a loop of faults must not flood the log
-int g_crash_logging = 1;    // rome2fix.ini [mod] crash_logging: the loader sets it before diag_install()
-extern IMAGE_DOS_HEADER __ImageBase;   // this DLL
+extern "C" int g_crash_logging = 1;    // rome2fix.ini [mod] crash_logging: the loader sets it before diag_install()
+extern "C" IMAGE_DOS_HEADER __ImageBase;   // this DLL
 
 static DWORD g_main_tid, g_exe, g_ntdll;   // the thread that loaded the game (the main loop runs on it); image bases
 static HANDLE g_main_thread;
@@ -48,7 +48,7 @@ static DWORD g_reporting;                  // where the game's crash handler com
 // ---- rome2fix.log: one header line per game start; past 1 MB only about the newest 256 KB stay, from the first game
 // start inside them (or, one start longer than that, its newest whole lines). Opened once and kept: an append needs no
 // open (an open takes locks a crash or a freeze may hold). The loader calls this once, before anything is logged.
-void diag_log_open(void) {
+extern "C" void diag_log_open(void) {
     enum { MAX = 1 << 20, KEEP = 256 << 10 };
     static const char cut[] = "(older lines removed to keep this log short)\n";
     wchar_t path[MAX_PATH];
@@ -56,7 +56,7 @@ void diag_log_open(void) {
     HANDLE f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     LARGE_INTEGER size;
     DWORD n = 0, w;
-    char *keep = f != INVALID_HANDLE_VALUE && GetFileSizeEx(f, &size) && size.QuadPart > MAX ? VirtualAlloc(NULL, KEEP + 1, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) : NULL;
+    char *keep = f != INVALID_HANDLE_VALUE && GetFileSizeEx(f, &size) && size.QuadPart > MAX ? (char *)VirtualAlloc(NULL, KEEP + 1, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) : NULL;
     if (keep && SetFilePointer(f, -KEEP, NULL, FILE_END) != INVALID_SET_FILE_POINTER && ReadFile(f, keep, KEEP, &n, NULL)) {
         char *from = strstr(keep, "\n======== ");
         if (!from) from = strchr(keep, '\n');
@@ -117,16 +117,16 @@ static const char *image_of(DWORD a, DWORD *base) {
     if (a < 0x10000 || !VirtualQuery((void *)(uintptr_t)a, &m, sizeof m) || m.Type != MEM_IMAGE || m.State != MEM_COMMIT ||
         !(m.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
         return NULL;
-    const BYTE *b = m.AllocationBase;
+    const BYTE *b = (const BYTE *)m.AllocationBase;
     *base = (DWORD)(uintptr_t)b;
     const char *plain = *base == g_exe ? "exe" : "image";
-    const IMAGE_DOS_HEADER *dh = (const void *)b;
+    const IMAGE_DOS_HEADER *dh = (const IMAGE_DOS_HEADER *)b;
     if (!readable(dh, sizeof *dh) || dh->e_magic != IMAGE_DOS_SIGNATURE || (DWORD)dh->e_lfanew > 4096) return plain;
-    const IMAGE_NT_HEADERS32 *nt = (const void *)(b + dh->e_lfanew);
+    const IMAGE_NT_HEADERS32 *nt = (const IMAGE_NT_HEADERS32 *)(b + dh->e_lfanew);
     if (!readable(nt, sizeof *nt) || nt->Signature != IMAGE_NT_SIGNATURE) return plain;
     DWORD size = nt->OptionalHeader.SizeOfImage;
     const IMAGE_DATA_DIRECTORY *d = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-    const IMAGE_EXPORT_DIRECTORY *ed = (const void *)(b + d->VirtualAddress);
+    const IMAGE_EXPORT_DIRECTORY *ed = (const IMAGE_EXPORT_DIRECTORY *)(b + d->VirtualAddress);
     return d->VirtualAddress && d->Size && d->VirtualAddress < size && readable(ed, sizeof *ed) && ed->Name && ed->Name < size && readable(b + ed->Name, 1)
                ? (const char *)(b + ed->Name) : plain;
 }
@@ -175,7 +175,7 @@ static char *outside_modules(char *p, char *end) {
     for (BYTE *a = (BYTE *)0x10000; VirtualQuery(a, &m, sizeof m) == sizeof m && end - p > 80; a = (BYTE *)m.BaseAddress + m.RegionSize) {
         if ((BYTE *)m.BaseAddress + m.RegionSize < a) break;
         if (m.Type != MEM_IMAGE || m.AllocationBase == last) continue;
-        last = m.AllocationBase;
+        last = (const BYTE *)m.AllocationBase;
         char path[MAX_PATH];
         if (!GetMappedFileNameA(GetCurrentProcess(), m.AllocationBase, path, sizeof path) || strstr(path, "\\Windows\\") || strstr(path, "\\WINDOWS\\")) continue;
         const char *b = strrchr(path, '\\');
@@ -199,7 +199,7 @@ static DWORD WINAPI dump_thread(LPVOID arg) {
     wchar_t p[MAX_PATH], all[MAX_PATH];
     UINT n = GetSystemDirectoryW(p, MAX_PATH - 16);
     HMODULE d = n && n < MAX_PATH - 16 ? LoadLibraryW(wcscat(p, L"\\dbghelp.dll")) : NULL;
-    if (d) write = (void *)GetProcAddress(d, "MiniDumpWriteDump");
+    if (d) write = reinterpret_cast<decltype(write)>(GetProcAddress(d, "MiniDumpWriteDump"));
     WaitForSingleObject(g_dump_go, INFINITE);
     // Older dumps: the newest 2 stay, so with this one there are 3. Only now, not at every start: a player who starts
     // the game again before reporting keeps the dump. The names sort by time.
@@ -265,7 +265,8 @@ static DWORD WINAPI watchdog(LPVOID arg) {
                         "froze, this is where)\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
         // while it is stopped only its stack is copied: it may hold a lock that anything else here would wait for
         DWORD n = 0, eip = 0, last, reporting = 0;
-        CONTEXT c = {.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER};
+        CONTEXT c = {};
+        c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
         if (g_main_thread && SuspendThread(g_main_thread) != (DWORD)-1) {
             if (GetThreadContext(g_main_thread, &c)) {
                 for (const DWORD *sp = (const DWORD *)(uintptr_t)c.Esp, *top = stack_end(sp); sp < top; sp++) {
@@ -329,7 +330,7 @@ static LONG record(EXCEPTION_POINTERS *e, int last_chance) {
     // The likely return addresses (for a stack overflow: the innermost frames, the loop that ran away). The thread's
     // own stack up to its base; with ESP elsewhere (a game worker on a stack of its own) that region's readable end.
     const NT_TIB *tib = (const NT_TIB *)NtCurrentTeb();
-    const DWORD *sp = (const DWORD *)(uintptr_t)c->Esp, *top = sp < (const DWORD *)tib->StackBase && sp >= (const DWORD *)tib->StackLimit ? tib->StackBase : stack_end(sp);
+    const DWORD *sp = (const DWORD *)(uintptr_t)c->Esp, *top = sp < (const DWORD *)tib->StackBase && sp >= (const DWORD *)tib->StackLimit ? (const DWORD *)tib->StackBase : stack_end(sp);
     DWORD last = 0;
     p = put(returns(p, end, sp, top < sp + 4096 ? top : sp + 4096, code == EXCEPTION_STACK_OVERFLOW ? 40 : 24, &last), end, "\n");
     if (code == EXCEPTION_STACK_OVERFLOW && last) {
@@ -433,7 +434,7 @@ static int mods_text(char *text, int cap) {
     if (len < 0) len = 0;
     text[len] = text[len + 1] = 0;
     if (len >= 2 && (BYTE)text[0] == 0xFF && (BYTE)text[1] == 0xFE) {   // UTF-16: to the bytes an ASCII list has
-        char *utf8 = HeapAlloc(GetProcessHeap(), 0, (size_t)cap);
+        char *utf8 = (char *)HeapAlloc(GetProcessHeap(), 0, (size_t)cap);
         int n = utf8 ? WideCharToMultiByte(CP_UTF8, 0, (const wchar_t *)(text + 2), (len - 2) / 2, utf8, cap - 1, NULL, NULL) : 0;
         if (n > 0) memcpy(text, utf8, (size_t)n);
         if (utf8) HeapFree(GetProcessHeap(), 0, utf8);
@@ -459,7 +460,7 @@ static const char *utf8(const wchar_t *w, char *buf, int cap) {   // the log's b
 }
 
 // 1: crash logging is on; 0: off (the start-up lines are written either way). On the thread that loads the game.
-int diag_install(void) {
+extern "C" int diag_install(void) {
     char a[3 * MAX_PATH], b[256], line[2048];
     wchar_t path[MAX_PATH];
     g_main_tid = GetCurrentThreadId();
@@ -469,8 +470,8 @@ int diag_install(void) {
     GetModuleFileNameW(NULL, path, MAX_PATH);
     say("Rome 2 Engine Performance Fix v" MOD_VERSION_STR " loaded into %s", utf8(path, a, sizeof a));
     if (!g_game) return 0;
-    const IMAGE_NT_HEADERS32 *nt = (const void *)(g_game + ((const IMAGE_DOS_HEADER *)g_game)->e_lfanew);
-    const IMAGE_NT_HEADERS32 *exe = (const void *)((const BYTE *)(uintptr_t)g_exe + ((const IMAGE_DOS_HEADER *)(uintptr_t)g_exe)->e_lfanew);
+    const IMAGE_NT_HEADERS32 *nt = (const IMAGE_NT_HEADERS32 *)(g_game + ((const IMAGE_DOS_HEADER *)g_game)->e_lfanew);
+    const IMAGE_NT_HEADERS32 *exe = (const IMAGE_NT_HEADERS32 *)((const BYTE *)(uintptr_t)g_exe + ((const IMAGE_DOS_HEADER *)(uintptr_t)g_exe)->e_lfanew);
     DWORD stamp = nt->FileHeader.TimeDateStamp;
     say("game: empire.retail.dll build %08lX, image %lu bytes, loaded at %08lX; Rome2.exe large-address-aware: %s", stamp, nt->OptionalHeader.SizeOfImage,
         (DWORD)(uintptr_t)g_game, exe->FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE ? "yes" : "NO");
@@ -481,8 +482,9 @@ int diag_install(void) {
         say("Game version: unknown (build %08lX) - NOT supported yet: the FPS fixes switch themselves off, the game runs as without the mod there. The "
             "loading fixes may still work.", stamp);
 
-    OSVERSIONINFOW os = {.dwOSVersionInfoSize = sizeof os};
-    LONG(WINAPI *version)(OSVERSIONINFOW *) = (void *)GetProcAddress((HMODULE)(uintptr_t)g_ntdll, "RtlGetVersion");   // what Windows it is, not what it tells old programs
+    OSVERSIONINFOW os = {};
+    os.dwOSVersionInfoSize = sizeof os;
+    LONG(WINAPI *version)(OSVERSIONINFOW *) = reinterpret_cast<decltype(version)>(GetProcAddress((HMODULE)(uintptr_t)g_ntdll, "RtlGetVersion"));   // what Windows it is, not what it tells old programs
     if (version) version(&os);
     unsigned id[13] = {0};
     for (unsigned i = 0; i < 3; i++) __get_cpuid(0x80000002 + i, &id[4 * i], &id[4 * i + 1], &id[4 * i + 2], &id[4 * i + 3]);
@@ -490,7 +492,8 @@ int diag_install(void) {
     for (size_t i = strlen(cpu); i && cpu[i - 1] == ' ';) cpu[--i] = 0;
     SYSTEM_INFO si;
     GetNativeSystemInfo(&si);
-    MEMORYSTATUSEX ms = {.dwLength = sizeof ms};
+    MEMORYSTATUSEX ms = {};
+    ms.dwLength = sizeof ms;
     GlobalMemoryStatusEx(&ms);
     say("system: Windows %lu.%lu build %lu; %s, %lu logical CPUs; RAM %lu MB; address space %lu MB", os.dwMajorVersion, os.dwMinorVersion, os.dwBuildNumber,
         cpu + strspn(cpu, " "), si.dwNumberOfProcessors, (DWORD)(ms.ullTotalPhys >> 20), (DWORD)(ms.ullTotalVirtual >> 20));
@@ -516,7 +519,8 @@ int diag_install(void) {
         }
         RegCloseKey(cls);
     }
-    DEVMODEW dm = {.dmSize = sizeof dm};
+    DEVMODEW dm = {};
+    dm.dmSize = sizeof dm;
     if (EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &dm))
         say("display: %lux%lu at %lu Hz (main screen, desktop)", dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency);
     SYSTEM_POWER_STATUS ps;
@@ -526,7 +530,7 @@ int diag_install(void) {
         !battery ? "" : ps.ACLineStatus == 0 ? "; laptop ON BATTERY (slower)" : "; laptop plugged in");
 
     enum { TEXT = 65536 };
-    char *text = HeapAlloc(GetProcessHeap(), 0, TEXT);
+    char *text = (char *)HeapAlloc(GetProcessHeap(), 0, TEXT);
     if (text) {
         char th[16], af[16], vm[16], xr[16], yr[16], fs[16], vs[16];
         if (slurp(script_file(L"preferences.script.txt", path), text, TEXT) > 0)
