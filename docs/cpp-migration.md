@@ -325,31 +325,35 @@ invariant it enforces and rerun the affected tests against the phase 3 reference
       the same acceptance checks. Document deliberate low-level code retained
       for ABI, runtime or performance reasons.
 
-## Integration candidate status (interim — 2026-12-21, snapshot `84bee3e`)
+## Integration candidate status (interim — 2026-12-21, snapshot `bd674ab`)
 
-Fifteen of the 24 original C modules are reviewed and assembled as integration
+Twenty-two of the 24 original C modules are reviewed and assembled as integration
 candidates in this snapshot, enumerated from `src/*.cpp` excluding the
-pre-existing `reshade.cpp`: `attrcache`, `diag`, `frame`, `gfx`, `heap`,
-`memwatch`, `menuver`, `plugins`, `round`, `script`, `sort`, `soundguard`,
-`strfix`, `tilescan` and `update`. Phase 3 is in progress; these are not
-verified phase completions.
+pre-existing `reshade.cpp`: `attrcache`, `base`, `diag`, `fileio`, `frame`,
+`gfx`, `heap`, `helper`, `main`, `memwatch`, `menuver`, `motion`, `panel`,
+`plugins`, `round`, `script`, `sort`, `soundguard`, `strfix`, `tilescan`,
+`uicache` and `update`. Only `addon` and `cull` remain C. Phase 3 is in
+progress; these are not verified phase completions.
 
 - The baseline Steam panel's 39 mismatches are resolved by the test-only 240 Hz
-  monitor fixture in `02463e9`, matching the original REF hashes. The
-  uninterrupted C panel test and the separate C++ panel candidate each passed
-  with 15/15 mutations; `panel.cpp` remains separate from this snapshot.
-- Synthetic helper mutation 15 is resolved by `13a1886`. The cleaned `strfix`
-  passed 8/8; fixed `attrcache` passed 6/6, including the seven-thread check
-  with zero differences.
-- At the 15-port snapshot, both `build.bat` and `build.sh` produced the combined
-  DLL SHA-256 `c3185ecd6afa9dbe4db88bba154b80452e44d76a2ab82b60ec589b84110e09b1`;
-  107 Steam sites matched, with no constructor sections, entry `0x1EB0`, and
-  the same five import libraries (`ntdll.dll`, `KERNEL32.dll`, `USER32.dll`,
-  `ADVAPI32.dll` and `GDI32.dll`). The release digest was not edited.
-- `84bee3e` isolates the loader executable from `build.bat` output; runtime
-  verification is pending.
-- The full combined suite, beta/GOG release validation and live-game checks
-  remain unverified.
+  monitor fixture in `02463e9`, matching the original REF hashes. The C++ panel
+  candidate passed 15/15 mutations. The cleaned `strfix` passed 8/8; fixed
+  `attrcache` passed 6/6, including the seven-thread check with zero differences.
+- Synthetic helper mutation 15 is resolved by `13a1886`; the C++ helper passed
+  20/20 mutations. The C addon test passed with the C++ shim
+  (`tests/helper_shim.cpp`).
+- The integrated CPU batch (`frame`, `menuver`, `plugins`, `script`, `diag`,
+  `memwatch`, `update`) passed 43/43 mutations. These module tests come from
+  separate revisions, NOT a full final suite.
+- At `bd674ab`, both `build.bat` and `build.sh` produced the combined DLL
+  SHA-256 `b9c8e4b8dcf5080eb04c93d4a561cc0e67ee75c81d90d70b8edae238594c137f`
+  (482816 bytes); 107 Steam sites matched, all five loader modes passed, and all
+  three 2.4 contract checks passed (version marker 25, all five old exports
+  present, nine total). PE: `DllMain@12` entry `0x1EC0`, the same five import
+  libraries (`ntdll.dll`, `KERNEL32.dll`, `USER32.dll`, `ADVAPI32.dll` and
+  `GDI32.dll`), no startup constructors. The release digest was not edited.
+- Three-build release validation, the full final suite and live-game checks
+  remain outstanding.
 
 No phase completion is claimed beyond this evidence.
 
