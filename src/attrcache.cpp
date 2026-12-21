@@ -33,8 +33,15 @@ static uint8_t g_drive[26];      // 1: a drive whose folders are watched; 2: a n
 static int g_deaf;               // a new, empty port does not answer "no report": this system cannot be asked, nothing is remembered
 
 // What the game's two imports pointed at before: Windows, or another hook (fileio.c's CreateFileW, installed first).
-static DWORD(WINAPI *win_attributes)(LPCWSTR) = GetFileAttributesW;
-static HANDLE(WINAPI *win_open)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE) = CreateFileW;
+// Their initial values are the addresses of the two wrappers below, constant-initialized: the imports' own addresses
+// would need a runtime constructor, and the -nostdlib DLL never runs the .ctors one would land in (a thread could
+// enter a hook before, or without, attrcache_install's assignment and call a NULL).
+static DWORD WINAPI windows_attributes(LPCWSTR path) { return GetFileAttributesW(path); }
+static HANDLE WINAPI windows_open(LPCWSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD how, DWORD flags, HANDLE tmpl) {
+    return CreateFileW(path, access, share, sa, how, flags, tmpl);
+}
+static constinit DWORD(WINAPI *win_attributes)(LPCWSTR) = windows_attributes;
+static constinit HANDLE(WINAPI *win_open)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE) = windows_open;
 
 // "x:\dir\nul", "con.txt", "COM1": the device, in any folder, and never a missing file
 static int device(const wchar_t *c, unsigned n) {
