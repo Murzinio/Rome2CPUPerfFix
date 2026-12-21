@@ -13,6 +13,7 @@
 //   (the old panel blanked them in DirectInput's answer). Movement passes.
 //@ panel_mouse_call 0xEA328 0x16  in the main loop's input step: mov ecx,[eax]; mov [ebp+8A0h],ecx; mov eax,[eax+4]; mov [ebp+8A4h],eax; call the poll at +0x11
 //@ panel_di_poll    0x113720 0x1AE  the poll (whole): zeroes the record's wheel (operand +0x27) and buttons (word at +0x3F, byte at +0x47), keyboard, then the mouse; al = 1 when read
+#define CINTERFACE   // the COM interfaces as C structs with lpVtbl, as in the C build (gfx.h's COBJMACROS)
 #include "panel.h"
 #include "gfx.h"
 #include "panel.sites.h"
@@ -34,9 +35,9 @@ static const wchar_t *const WHATS_NEW[] = {
 };
 #define WN_N (int)(sizeof WHATS_NEW / sizeof WHATS_NEW[0])
 
-void culling_pick(int choice);                               // main.c: applied now and saved
-void partcull_counts(unsigned *parts, unsigned *skipped);    // cull.c
-unsigned partcull_forced(void);
+extern "C" void culling_pick(int choice);                    // main.c: applied now and saved
+extern "C" void partcull_counts(unsigned *parts, unsigned *skipped);   // cull.c
+extern "C" unsigned partcull_forced(void);
 const float g_panel_cull_px[4] = {0, 16, 22, 28};
 int (*g_fgp_menu_label)(void);
 
@@ -124,10 +125,10 @@ static int tools(void) {
     static const struct { int px, weight; const wchar_t *face; } font[FONTS] = {
         {27, FW_BOLD, L"Palatino Linotype"}, {17, FW_BOLD, L"Palatino Linotype"}, {15, FW_NORMAL, L"Segoe UI"}, {13, FW_NORMAL, L"Segoe UI"},
         {13, FW_BOLD, L"Segoe UI"}, {13, FW_SEMIBOLD, L"Segoe UI"}};
-    static const D3D11_BLEND_DESC blend = {.RenderTarget[0] = {TRUE, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD,   // premultiplied; the frame's alpha stays
-                                                               D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL}};
+    static const D3D11_BLEND_DESC blend = {FALSE, FALSE, {{TRUE, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD,   // premultiplied; the frame's alpha stays
+                                                               D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL}}};
     static const D3D11_RASTERIZER_DESC raster = {D3D11_FILL_SOLID, D3D11_CULL_NONE, FALSE, 0, 0, 0, TRUE, FALSE, FALSE, FALSE};
-    static const D3D11_DEPTH_STENCIL_DESC depth = {.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO, .DepthFunc = D3D11_COMPARISON_ALWAYS};
+    static const D3D11_DEPTH_STENCIL_DESC depth = {FALSE, D3D11_DEPTH_WRITE_MASK_ZERO, D3D11_COMPARISON_ALWAYS, FALSE, 0, 0, {}, {}};
     if (d_vs) return 1;
     for (int i = 0; i < FONTS; i++)
         F[i] = CreateFontW(-(int)(font[i].px * U), 0, 0, 0, font[i].weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, font[i].face);
@@ -196,7 +197,7 @@ static void text(const wchar_t *s, int font, unsigned c, int x0, int y0, int x1,
 // and smoke. white: the text's brightness of 255.
 static void outlined(int white) {
     int w = T->w, h = T->h;
-    uint8_t *o = HeapAlloc(GetProcessHeap(), 0, (size_t)w * h * 4);
+    uint8_t *o = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, (size_t)w * h * 4);
     if (!o) return;
     GdiFlush();
     for (int y = 0; y < h; y++)
@@ -397,16 +398,17 @@ static void draw_panel(void) {
         wcscpy(cap[R_UPSCALER], S.sr_amd != sr_amd ? L"From the next game start" : dsr ? L"Running now" : L"DLSS needs an NVIDIA RTX GPU");
         wcscpy(cap[R_FGTECH], S.fg_amd != fg_amd ? L"From the next game start" : dfg ? L"Running now" : L"DLSS needs an RTX 40 or 50 series GPU");
         const struct { const wchar_t *name; const wchar_t *const *names; int n, chosen, on; } row[11] = {
-            [R_SR] = {sr_amd ? L"Upscaling" : L"Super Resolution", sr_amd ? sr_names_fsr : sr_names, 6, S.sr, 6},
-            [R_FG] = {L"Frame Generation", fg_names, 4, S.fg, (int)fgmax + 1},
-            [R_MOTION] = {L"Motion Vectors", mv_names, 2, 1 - S.motion, S.motion >= 0 ? 2 : 0},
-            [R_CAP] = {L"Frame Cap", cap_names, 5, S.cap, 5},
-            [R_PRESET] = {L"DLSS Preset", preset_names, 5, S.preset, S.sr && S.presets_ok ? 5 : 0},
-            [R_SHARP] = {L"Sharpness", sharp_names, 4, S.sharp, S.sr ? 4 : 0},
-            [R_VSYNC] = {L"V-Sync", vsync_names, 2, S.vsync, S.vsync_ok && S.vsync_driver < 2 ? 2 : 0},
-            [R_FPS] = {L"FPS Counter", fps_names, 5, S.fps_corner, 5},
-            [R_UPSCALER] = {L"Upscaler", tsr_names, 2, S.sr_amd, (dsr ? 1 : 0) | 2},
-            [R_FGTECH] = {L"Frame Gen Tech", tfg_names, 2, S.fg_amd, (dsr && dfg && !S.sr_amd ? 1 : 0) | 2}};
+            {sr_amd ? L"Upscaling" : L"Super Resolution", sr_amd ? sr_names_fsr : sr_names, 6, S.sr, 6},   // R_SR
+            {L"Frame Generation", fg_names, 4, S.fg, (int)fgmax + 1},   // R_FG
+            {L"Motion Vectors", mv_names, 2, 1 - S.motion, S.motion >= 0 ? 2 : 0},   // R_MOTION
+            {L"Frame Cap", cap_names, 5, S.cap, 5},   // R_CAP
+            {L"DLSS Preset", preset_names, 5, S.preset, S.sr && S.presets_ok ? 5 : 0},   // R_PRESET
+            {L"Sharpness", sharp_names, 4, S.sharp, S.sr ? 4 : 0},   // R_SHARP
+            {},   // (6): the enum skips it (R_VSYNC = 7); zero, as in C
+            {L"V-Sync", vsync_names, 2, S.vsync, S.vsync_ok && S.vsync_driver < 2 ? 2 : 0},   // R_VSYNC
+            {L"FPS Counter", fps_names, 5, S.fps_corner, 5},   // R_FPS
+            {L"Upscaler", tsr_names, 2, S.sr_amd, (dsr ? 1 : 0) | 2},   // R_UPSCALER
+            {L"Frame Gen Tech", tfg_names, 2, S.fg_amd, (dsr && dfg && !S.sr_amd ? 1 : 0) | 2}};   // R_FGTECH
         static const uint8_t order[10] = {R_UPSCALER, R_FGTECH, R_SR, R_PRESET, R_SHARP, R_FG, R_MOTION, R_CAP, R_VSYNC, R_FPS};
         for (int i = 0; i < 10; i++) {
             int r = order[i];
@@ -599,8 +601,8 @@ static void frame(ID3D11RenderTargetView *target, unsigned w, unsigned h) {
     C = gfx_context();
     if (D != p_dev) {   // the first frame on this device: its back buffer, which stays as it is for as long as the device lives
         ID3D11Texture2D *bb = NULL;
-        D3D11_TEXTURE2D_DESC d = {0};
-        if (SUCCEEDED(IDXGISwapChain_GetBuffer(gfx_swapchain(), 0, &IID_ID3D11Texture2D, (void **)&bb))) ID3D11Texture2D_GetDesc(bb, &d), ID3D11Texture2D_Release(bb);
+        D3D11_TEXTURE2D_DESC d = {};
+        if (SUCCEEDED(IDXGISwapChain_GetBuffer(gfx_swapchain(), 0, IID_ID3D11Texture2D, (void **)&bb))) ID3D11Texture2D_GetDesc(bb, &d), ID3D11Texture2D_Release(bb);
         p_dev = D, bb_w = d.Width, bb_h = d.Height, bb_format = d.Format, p_ok = 1;
         static int devices;   // the display changes step by step in the log, as the old panel wrote them ("Run in Window" crashed in 7.4)
         if (devices++ < 20) say("game swapchain %d: %ux%u %s", devices, bb_w, bb_h, gfx_renderer()[0x1BBC] ? "windowed" : "fullscreen");
@@ -650,8 +652,8 @@ static void frame(ID3D11RenderTargetView *target, unsigned w, unsigned h) {
             else if (row == R_CULL) pick(&p_cull, v, culling_pick);
             else if (row == R_MOTION) pick(&S.motion, 1 - v, A->motion);
             else {
-                int *const shown[] = {[R_SR] = &S.sr, [R_FG] = &S.fg, [R_CAP] = &S.cap, [R_PRESET] = &S.preset, [R_SHARP] = &S.sharp, [R_VSYNC] = &S.vsync, [R_FPS] = &S.fps_corner};
-                void (*const apply[])(int) = {[R_SR] = A->sr, [R_FG] = A->fg, [R_CAP] = A->cap, [R_PRESET] = A->preset, [R_SHARP] = A->sharp, [R_VSYNC] = A->vsync, [R_FPS] = A->fps};
+                int *const shown[] = {&S.sr, &S.fg, NULL, &S.cap, &S.preset, &S.sharp, NULL, &S.vsync, &S.fps_corner};   // NULL at 2 and 6, zero in C
+                void (*const apply[])(int) = {A->sr, A->fg, NULL, A->cap, A->preset, A->sharp, NULL, A->vsync, A->fps};   // NULL at 2 and 6, zero in C
                 pick(shown[row], v, apply[row]);
             }
             P[PANEL].dirty = P[COUNTER].dirty = 1;
@@ -659,7 +661,8 @@ static void frame(ID3D11RenderTargetView *target, unsigned w, unsigned h) {
         }
     }
     if (hover != p_hover) p_hover = hover, P[PANEL].dirty = 1;
-    lb_was = lb, p_block = p_open && over;
+    lb_was = lb;
+    p_block = p_open && over;
 
     int counter = A && S.fps_corner && p_shown_fps > 0, label = g_fgp_menu_label && g_fgp_menu_label(), ok = 1, n = 0;
     if (p_open) t_queue = 0;   // the panel says all of it
@@ -709,8 +712,10 @@ static void frame(ID3D11RenderTargetView *target, unsigned w, unsigned h) {
             parts0 = parts, skipped0 = skipped, forced0 = forced, t0 = now;
         }
         if (!p_page && !p_hz) {   // the screen's refresh rate, once, for the recommendation
-            MONITORINFOEXW mi = {.cbSize = sizeof mi};
-            DEVMODEW dm = {.dmSize = sizeof dm};
+            MONITORINFOEXW mi = {};
+            mi.cbSize = sizeof mi;   // C++: the header inherits tagMONITORINFO, so no member designator
+            DEVMODEW dm = {};
+            dm.dmSize = sizeof dm;
             p_hz = GetMonitorInfoW(MonitorFromWindow(wnd, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mi) && EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) &&
                    dm.dmDisplayFrequency > 1 ? dm.dmDisplayFrequency : 1;
         }
@@ -726,9 +731,9 @@ static void frame(ID3D11RenderTargetView *target, unsigned w, unsigned h) {
     }
     if (n) {
         ID3D11Texture2D *bb = NULL;   // the back buffer and its view for this frame only: neither is kept, so nothing of the panel keeps the swap chain
-        D3D11_RENDER_TARGET_VIEW_DESC d = {.Format = DXGI_FORMAT_R8G8B8A8_UNORM};
+        D3D11_RENDER_TARGET_VIEW_DESC d = {DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_RTV_DIMENSION_UNKNOWN, {}};
         if (target) ID3D11RenderTargetView_AddRef(target), ID3D11RenderTargetView_GetDesc(target, &d);
-        else if (SUCCEEDED(IDXGISwapChain_GetBuffer(gfx_swapchain(), 0, &IID_ID3D11Texture2D, (void **)&bb))) {
+        else if (SUCCEEDED(IDXGISwapChain_GetBuffer(gfx_swapchain(), 0, IID_ID3D11Texture2D, (void **)&bb))) {
             ID3D11Device_CreateRenderTargetView(D, (ID3D11Resource *)bb, NULL, &target);
             ID3D11Texture2D_Release(bb);
         }
@@ -771,14 +776,14 @@ static uintptr_t __cdecl mouse_poll(void) {
 }
 
 int panel_install(void) {
-    if (!gfx_on_device_gone(device_gone) || !(game_present = gfx_wrap(GFX_PRESENT, present))) return say("F8 panel: not available (the game's renderer is not the known one)"), 0;
+    if (!gfx_on_device_gone(device_gone) || !(game_present = (uintptr_t(__thiscall *)(uint8_t *, uintptr_t, uintptr_t))gfx_wrap(GFX_PRESENT, (const void *)present))) return say("F8 panel: not available (the game's renderer is not the known one)"), 0;
     uint8_t *call = site(&S_panel_mouse_call), *poll = site(&S_panel_di_poll);
     if (call) call += 0x11;
     float *wheel = poll ? *(float **)(poll + 0x27) : NULL;   // the poll clears wheel, buttons 0..1 (one word) and button 2 at its start
     if (!call || call_target(call) != poll || *(uint8_t **)(poll + 0x3F) != (uint8_t *)(wheel + 1) || *(uint8_t **)(poll + 0x47) != (uint8_t *)(wheel + 1) + 2)
         return say("F8 panel: clicks on the open panel reach the game too (the game's mouse poll is not the known one)"), 2;
     g_wheel = wheel;
-    game_poll = (void *)poll;
-    call_to(call, mouse_poll);
+    game_poll = (uintptr_t(__cdecl *)(void))poll;
+    call_to(call, (const void *)mouse_poll);
     return 1;
 }
