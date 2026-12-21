@@ -1,7 +1,7 @@
 // panel.c on the real game DLL: the game's OWN present method (called through its function table, as the engine calls
 // it, with gfx.c's wrappers) puts the panel on the back buffer of a real software D3D11 swap chain, and the game's own
-// mouse poll runs through the panel's redirect. Windows' key, cursor, window and clock functions are the test's
-// (replaced at link time), so the panel is driven exactly as a player would, frame by frame.
+// mouse poll runs through the panel's redirect. Windows' key, cursor, window, clock and monitor functions are the
+// test's (replaced at link time), so the panel is driven exactly as a player would, frame by frame.
 // - Pictures: every page, pop-up, the counter and the label at 1280x720, 1920x1080 and 3840x2160 (a new device for
 //   every size, as the game makes one), each frame's hash against REF: the frames build/panel/compare.c showed to be
 //   byte for byte Rome II 2.4.1's panel (Rome2/src/fgpanel.c), the Culling pages excepted (Attila's decided new layout).
@@ -40,6 +40,23 @@ void *i_cur __asm__("__imp__GetCursorPos@4") = (void *)f_cursor;
 void *i_s2c __asm__("__imp__ScreenToClient@8") = (void *)f_s2c;
 void *i_cl __asm__("__imp__GetClientRect@8") = (void *)f_client;
 void *i_t __asm__("__imp__GetTickCount@0") = (void *)f_tick;
+
+// ---- the panel's monitor: page 0 names the screen's refresh rate in its recommendation line ("Recommended for
+// RTX 5090 at 1920 x 1080, 240 Hz: NVIDIA DLSS Quality, DLSS Frame Generation 2x"), so the real monitor's rate would
+// put a different number in the frames on every machine the test runs on. The stub answers what the reference
+// machine's monitor answered: the REF frames were recorded at 240 Hz, and a sweep of the rate against page0_dlss
+// (every rate renders another hash) matches the proved hash at 240 only. Nothing else on any page reads the monitor.
+static HMONITOR WINAPI f_mfw(HWND h, DWORD f) { (void)h, (void)f; return (HMONITOR)(uintptr_t)1; }
+static BOOL WINAPI f_gmi(HMONITOR m, MONITORINFO *mi) {
+    (void)m;
+    mi->rcMonitor = mi->rcWork = (RECT){0, 0, 3840, 2160}, mi->dwFlags = 0;
+    if (mi->cbSize >= (DWORD)sizeof(MONITORINFOEXW)) wcscpy(((MONITORINFOEXW *)mi)->szDevice, L"\\\\.\\DISPLAY1");
+    return TRUE;
+}
+static BOOL WINAPI f_eds(const wchar_t *dev, DWORD mode, DEVMODEW *dm) { (void)dev, (void)mode, dm->dmFields = DM_DISPLAYFREQUENCY, dm->dmDisplayFrequency = 240; return TRUE; }
+void *i_mfw __asm__("__imp__MonitorFromWindow@8") = (void *)f_mfw;
+void *i_gmi __asm__("__imp__GetMonitorInfoW@8") = (void *)f_gmi;
+void *i_eds __asm__("__imp__EnumDisplaySettingsW@12") = (void *)f_eds;
 
 // ---- the add-on and the cull as the panel asks them (the values of build/panel/compare.c)
 static struct panel_state s;
