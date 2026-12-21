@@ -49,6 +49,7 @@
 //@ uic_copy_tex  0x148E930 0x42    a texture's copy from another (context object as argument): call [ecx+0BCh] at +0x29, then inc [esi+1260h]
 //@ uic_copyr_a   0x148F452 0x4C    a texture's update: call [ecx+0B8h] (CopySubresourceRegion) at +0x40, then inc [esi+1260h]
 //@ uic_copyr_b   0x148F65B 0x4C    another texture's: the same at +0x40
+#define CINTERFACE   // COM C interface: vtbl access in C++ exactly as in C
 #include "gfx.h"
 #include "uicache.sites.h"
 #include "uicache.bc.h"
@@ -64,11 +65,13 @@ typedef unsigned(__thiscall *draw_fn)(void *self, uint8_t *details, unsigned tim
 typedef struct { ID3D11RenderTargetView *rt; ID3D11DepthStencilView *ds; D3D11_VIEWPORT vp[16]; UINT nvp; } bound_t;
 typedef struct { uint8_t details[DETAILS]; unsigned top, focus; float rect[4]; D3D11_VIEWPORT vp; } key_t;
 
+extern "C" {   // asm stubs reference these by C symbol name (_g_panel, _g_draw, _g_red, ...)
 __attribute__((used)) static draw_fn g_draw;      // the game's Component::Draw (its first instruction, then the rest)
 __attribute__((used)) static void *g_flush_next;  // the game's flush (its first 6 bytes, then the rest)
 __attribute__((used)) static void *g_panel;       // the battle's cards_panel as last seen
 __attribute__((used)) static int g_red;           // the game is drawing the panel into the textures
 __attribute__((used)) static int g_in_flush;      // a flush of the game's is on (while g_red)
+}
 static void(__thiscall *g_flush)(void *batch);    // the game's flush, its entry (through flush_stub)
 static float(__thiscall *g_width)(void *component), (__thiscall *g_height)(void *component);
 static void *g_technique;                         // what a sprite batch has in vtable slot 8
@@ -109,12 +112,12 @@ static void drop(void) {   // everything made on the device is let go (also when
 static int ready(void) {
     if (g.vs) return 1;
     ID3D11Device *d = gfx_device();
-    D3D11_BLEND_DESC b = {0}, m = {0};   // target x keep + add; the least of target and limit: colour and alpha
+    D3D11_BLEND_DESC b = {}, m = {};   // target x keep + add; the least of target and limit: colour and alpha
     b.RenderTarget[0] = (D3D11_RENDER_TARGET_BLEND_DESC){TRUE, D3D11_BLEND_ONE, D3D11_BLEND_SRC1_COLOR, D3D11_BLEND_OP_ADD, D3D11_BLEND_ONE, D3D11_BLEND_SRC1_ALPHA,
                                                          D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
     m.RenderTarget[0] = (D3D11_RENDER_TARGET_BLEND_DESC){TRUE, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_MIN, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_MIN,
                                                          D3D11_COLOR_WRITE_ENABLE_ALL};
-    D3D11_DEPTH_STENCIL_DESC z = {0};
+    D3D11_DEPTH_STENCIL_DESC z = {};
     D3D11_RASTERIZER_DESC r = {D3D11_FILL_SOLID, D3D11_CULL_NONE, FALSE, 0, 0, 0, TRUE, FALSE, FALSE, FALSE};
     if (!d || FAILED(ID3D11Device_CreateVertexShader(d, uic_vs, sizeof uic_vs, NULL, &g.vs)) ||
         FAILED(ID3D11Device_CreatePixelShader(d, uic_ps, sizeof uic_ps, NULL, &g.ps)) ||
@@ -235,7 +238,7 @@ static int begin(ID3D11DeviceContext *c, void *ctx, const bound_t *was) {
     static const FLOAT black[4] = {0, 0, 0, 0}, white[4] = {1, 1, 1, 1};
     ID3D11Resource *res = NULL;
     D3D11_RESOURCE_DIMENSION dim;
-    D3D11_TEXTURE2D_DESC t = {0};
+    D3D11_TEXTURE2D_DESC t = {};
     D3D11_RENDER_TARGET_VIEW_DESC view;
     ID3D11RenderTargetView_GetDesc(was->rt, &view);
     ID3D11RenderTargetView_GetResource(was->rt, &res);
@@ -332,8 +335,9 @@ static const char *moved(ID3D11DeviceContext *c) {
 // the target's pixels, and so are the textures.
 static const char *unfit(ID3D11DeviceContext *c) {
     ID3D11BlendState *b = NULL; ID3D11DepthStencilState *z = NULL;
-    D3D11_BLEND_DESC blend = {0};   // without a state object D3D's defaults hold: no blending, a depth test
-    D3D11_DEPTH_STENCIL_DESC depth = {.DepthEnable = TRUE};
+    D3D11_BLEND_DESC blend = {};   // without a state object D3D's defaults hold: no blending, a depth test
+    D3D11_DEPTH_STENCIL_DESC depth = {};
+    depth.DepthEnable = TRUE;
     FLOAT factor[4];
     UINT m;
     const char *why = moved(c);
@@ -355,7 +359,7 @@ static void note(const void *from, int m) {
     while (i < 8 && seen[i] && seen[i] != from) i++;
     if (i == 8 || seen[i]) return;
     seen[i] = from;
-    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, from, &mod);
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (const char *)from, &mod);
     if (mod == (HMODULE)g_game) say("battle UI cache: cards_panel has a %s that is not the sprite batch's, from the game's code at +0x%X", name[m], (unsigned)((const uint8_t *)from - g_game));
     else say("battle UI cache: cards_panel has a %s that is not the sprite batch's, from %p (not the game's code)", name[m], from);
 }
@@ -469,7 +473,7 @@ static int is_cards(const uint8_t *p) {   // the battle's: the campaign's unit c
 // Component::Draw of the cards, of a root, or of a component whose name is as long as the cards' (from draw_stub).
 __attribute__((used)) static unsigned __thiscall on_draw(void *self, uint8_t *details, unsigned time, unsigned top, unsigned focus) __asm__("uic_on_draw");
 static unsigned __thiscall on_draw(void *self, uint8_t *details, unsigned time, unsigned top, unsigned focus) {
-    uint8_t *p = self;
+    uint8_t *p = (uint8_t *)self;
     void *batch = *(void **)details, *ctx;
     ID3D11DeviceContext *c;
     if (!is_cards(p)) {
@@ -486,7 +490,8 @@ static unsigned __thiscall on_draw(void *self, uint8_t *details, unsigned time, 
         return g_draw(self, details, time, top, focus);
     }
     bound_t was;
-    key_t k = {.top = top & 0xFF, .focus = focus & 0xFF};
+    key_t k = {};
+    k.top = top & 0xFF, k.focus = focus & 0xFF;
     unsigned r = 1;
     g.used = now;
     int fit = bound(c, &was), keys = input(now), redraw = 0;
@@ -528,7 +533,7 @@ __attribute__((naked)) static void flush_stub(void) {
             "1: jmp *_g_flush_next\n");
 }
 
-int uicache_install(void) {
+extern "C" int uicache_install(void) {   // public entry point: C linkage
     static struct site *const copies[4] = {&S_uic_copy, &S_uic_copy_tex, &S_uic_copyr_a, &S_uic_copyr_b};
     static const uint8_t at[4] = {0x1A, 0x29, 0x40, 0x40};
     static const void *const to[4] = {(void *)panel_copy, (void *)panel_copy, (void *)panel_copyr, (void *)panel_copyr};
@@ -545,17 +550,17 @@ int uicache_install(void) {
         say("battle UI cache NOT installed: the game's renderer is not the known code");
         return 0;
     }
-    g_flush = (void *)flush, g_width = (void *)width, g_height = (void *)height, g_technique = technique;
+    g_flush = (void(__thiscall *)(void *))flush, g_width = (float(__thiscall *)(void *))width, g_height = (float(__thiscall *)(void *))height, g_technique = technique;
     // the game's code runs none of this before its own start-up (the loader installs first): the order of the writes is free
-    for (int i = 0; i < 4; i++) g_next[i] = gfx_wrap(GFX_DRAW + i, draws[i]);
+    for (int i = 0; i < 4; i++) g_next[i] = gfx_wrap((enum gfx_method)(GFX_DRAW + i), draws[i]);
     for (int i = 0; i < 4; i++) {   // call [reg+disp32] (6 bytes) -> call rel32; nop
         uint8_t b[6] = {0xE8, 0, 0, 0, 0, 0x90};
         int32_t d = (int32_t)((const uint8_t *)to[i] - (copy[i] + at[i] + 5));
         memcpy(b + 1, &d, 4);
         poke(copy[i] + at[i], b, 6);
     }
-    g_flush_next = detour(flush, flush_stub, 6);   // sub esp,4Ch; push esi; mov esi,ecx
-    g_draw = (draw_fn)detour(draw, draw_stub, 5);  // mov eax,[abs]: the address is absolute, it runs anywhere
+    g_flush_next = detour(flush, (const void *)flush_stub, 6);   // sub esp,4Ch; push esi; mov esi,ecx
+    g_draw = (draw_fn)detour(draw, (const void *)draw_stub, 5);  // mov eax,[abs]: the address is absolute, it runs anywhere
     if (!g_flush_next || !g_draw) {
         say("battle UI cache NOT installed: no room for its hooks");   // what was written passes everything on: no panel is ever redrawn
         return 0;
