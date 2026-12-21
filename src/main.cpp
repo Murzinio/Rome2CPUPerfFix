@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+extern "C" {
 // ---- the parts (each file's notes/<part>.md says what it does and what it needs from here)
 int frame_install(void), tilescan_install(void), round_install(void), sort_install(void), parsort_install(void);
 int fileio_install(void), strfix_install(void), attrcache_install(void), soundguard_install(void), uicache_install(void);
@@ -21,6 +22,7 @@ extern float g_partcull_px;
 // ---- the D3D side: the game's renderer (gfx.c), the F8 panel (panel.c), the upscaling add-on (addon.c)
 int gfx_install(void), addon_install(void);
 void diag_log_open(void);   // diag.c: rome2fix.log, trimmed, with this start's header line
+}
 
 static int g_late;                        // installed from the DLL-load notification, not from DllMain
 
@@ -105,10 +107,11 @@ static void ini_open(void) {
     }
     f = CreateFileW(g_ini, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) return;
-    char *buf = VirtualAlloc(NULL, INI_MAX, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    char *buf = (char *)VirtualAlloc(NULL, INI_MAX, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     BOOL ok = buf && ReadFile(f, buf, INI_MAX - 1, &n, NULL) && n < INI_MAX - 1;   // a file this big is left alone
     CloseHandle(f);
     if (!ok) goto done;
+    {
     buf[n] = 0;
     size_t len = n;
     int changed = 0;
@@ -126,13 +129,13 @@ static void ini_open(void) {
     char sec[32] = "";
     const char *comment = NULL;   // the first of the comment lines right above the current line of the defaults
     for (const char *d = INI; *d; d = next_line(d)) {
-        const char *e = next_line(d), *eq = memchr(d, '=', (size_t)(e - d));
+        const char *e = next_line(d), *eq = (const char *)memchr(d, '=', (size_t)(e - d));
         if (*d == ';') {
             if (!comment) comment = d;
             continue;
         }
         if (*d == '[') {
-            const char *c = memchr(d, ']', (size_t)(e - d));
+            const char *c = (const char *)memchr(d, ']', (size_t)(e - d));
             size_t sn = c ? (size_t)(c - d - 1) : 0;
             if (sn < sizeof sec) memcpy(sec, d + 1, sn), sec[sn] = 0;
         } else if (eq && sec[0]) {
@@ -175,6 +178,7 @@ static void ini_open(void) {
             if (!ok || !MoveFileExW(tmp, g_ini, MOVEFILE_REPLACE_EXISTING)) DeleteFileW(tmp);
         }
     }
+    }
 done:
     if (buf) VirtualFree(buf, 0, MEM_RELEASE);
 }
@@ -187,7 +191,7 @@ static void culling_choose(int c) {
     if (g_culling) g_partcull_px = g_panel_cull_px[g_culling];
     InterlockedExchange(&g_partcull_on, g_culling > 0);
 }
-void culling_pick(int c) {   // from the F8 panel: applied now and saved
+extern "C" void culling_pick(int c) {   // from the F8 panel: applied now and saved
     culling_choose(c);
     WritePrivateProfileStringW(L"tuning", L"culling", CULL[g_culling], g_ini);
     say("culling: %ls (picked in the F8 panel, saved in rome2fix.ini)", CULL[g_culling]);
@@ -313,28 +317,28 @@ static FARPROC real(const char *name) {
     if (n && n < MAX_PATH - 14) wcscpy(path + n, L"\\dinput8.dll"), m = LoadLibraryW(path);
     return m ? GetProcAddress(m, name) : NULL;
 }
-HRESULT WINAPI stub_DirectInput8Create(HINSTANCE h, DWORD v, REFIID r, LPVOID *o, LPUNKNOWN u) {
-    HRESULT(WINAPI *f)(HINSTANCE, DWORD, REFIID, LPVOID *, LPUNKNOWN) = (void *)real("DirectInput8Create");
+extern "C" HRESULT WINAPI stub_DirectInput8Create(HINSTANCE h, DWORD v, const IID *r, LPVOID *o, LPUNKNOWN u) {
+    HRESULT(WINAPI *f)(HINSTANCE, DWORD, const IID *, LPVOID *, LPUNKNOWN) = (HRESULT(WINAPI *)(HINSTANCE, DWORD, const IID *, LPVOID *, LPUNKNOWN))real("DirectInput8Create");
     return f ? f(h, v, r, o, u) : E_FAIL;
 }
-HRESULT WINAPI stub_DllCanUnloadNow(void) {
-    HRESULT(WINAPI *f)(void) = (void *)real("DllCanUnloadNow");
+extern "C" HRESULT WINAPI stub_DllCanUnloadNow(void) {
+    HRESULT(WINAPI *f)(void) = (HRESULT(WINAPI *)(void))real("DllCanUnloadNow");
     return f ? f() : S_FALSE;
 }
-HRESULT WINAPI stub_DllGetClassObject(REFCLSID c, REFIID r, LPVOID *o) {
-    HRESULT(WINAPI *f)(REFCLSID, REFIID, LPVOID *) = (void *)real("DllGetClassObject");
+extern "C" HRESULT WINAPI stub_DllGetClassObject(const IID *c, const IID *r, LPVOID *o) {
+    HRESULT(WINAPI *f)(const IID *, const IID *, LPVOID *) = (HRESULT(WINAPI *)(const IID *, const IID *, LPVOID *))real("DllGetClassObject");
     return f ? f(c, r, o) : E_FAIL;
 }
-HRESULT WINAPI stub_DllRegisterServer(void) {
-    HRESULT(WINAPI *f)(void) = (void *)real("DllRegisterServer");
+extern "C" HRESULT WINAPI stub_DllRegisterServer(void) {
+    HRESULT(WINAPI *f)(void) = (HRESULT(WINAPI *)(void))real("DllRegisterServer");
     return f ? f() : E_FAIL;
 }
-HRESULT WINAPI stub_DllUnregisterServer(void) {
-    HRESULT(WINAPI *f)(void) = (void *)real("DllUnregisterServer");
+extern "C" HRESULT WINAPI stub_DllUnregisterServer(void) {
+    HRESULT(WINAPI *f)(void) = (HRESULT(WINAPI *)(void))real("DllUnregisterServer");
     return f ? f() : E_FAIL;
 }
-const void *WINAPI stub_GetdfDIJoystick(void) {
-    const void *(WINAPI *f)(void) = (void *)real("GetdfDIJoystick");
+extern "C" const void *WINAPI stub_GetdfDIJoystick(void) {
+    const void *(WINAPI *f)(void) = (const void *(WINAPI *)(void))real("GetdfDIJoystick");
     return f ? f() : NULL;
 }
 
@@ -351,10 +355,10 @@ static VOID CALLBACK on_dll_loaded(ULONG reason, const NOTIF_DATA *d, PVOID cont
         return;
     say("empire.retail.dll is loading now - installing the fixes");
     g_late = 1;
-    install(d->DllBase);
+    install((HMODULE)d->DllBase);
 }
 
-BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
+extern "C" BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
     (void)reserved;
     if (reason == DLL_THREAD_DETACH) heap_thread_exit(), sort_thread_exit();   // its cached blocks go back; its sort scratch is freed
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
@@ -390,7 +394,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
         say("could not pin this DLL in memory (error %lu): a game exit that unloads it early may crash", GetLastError());
     HMODULE game = GetModuleHandleW(L"empire.retail.dll");
     LONG(NTAPI *notify)(ULONG, VOID(CALLBACK *)(ULONG, const NOTIF_DATA *, PVOID), PVOID, PVOID *) =
-        (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrRegisterDllNotification");
+        (LONG(NTAPI *)(ULONG, VOID(CALLBACK *)(ULONG, const NOTIF_DATA *, PVOID), PVOID, PVOID *))GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrRegisterDllNotification");
     PVOID cookie;
     if (game) install(game);
     else if (notify && notify(0, on_dll_loaded, NULL, &cookie) == 0)
