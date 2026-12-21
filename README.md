@@ -5,14 +5,14 @@ startup and that patches the engine in memory. No game files are changed.
 
 ## C++23 migration progress
 
-**0 of 5 phases verified** · **22 of 24 C modules ported (reviewed integration candidates, not yet phase-verified)** · [Migration plan](docs/cpp-migration.md)
+**0 of 5 phases verified** · **24 of 24 original C modules mechanically ported to C++23 and independently reviewed; integrated at `692c454`, plus the existing `reshade.cpp`** · [Migration plan](docs/cpp-migration.md)
 
 | Phase | Status | Completion criteria |
 |---|---|---|
-| 0 · Baseline | 🟧 Blocked (Steam-only run done; three-build deferred to release) | Reproduce the original DLL and record test results |
-| 1 · Build infrastructure | 🟧 Blocked (Steam-only run done; three-build deferred to release) | Verify mixed C/C++23 builds and mutation tests |
-| 2 · Pilot | 🟦 In progress (tilescan ported as an integration candidate; full suite on the combined ports still pending) | Port `tilescan` 1:1 and catch all five mutations |
-| 3 · Full 1:1 port | 🟦 In progress (22 of 24 ports reviewed and assembled; only `addon` and `cull` remain C; full combined suite and release/live-game checks pending) | Account for all 24 modules and verify behaviour in game |
+| 0 · Baseline | 🟧 Blocked (historical Steam-only evidence; three-build deferred to release) | Reproduce the original DLL and record test results |
+| 1 · Build infrastructure | 🟧 Blocked (historical Steam-only evidence; current runtime validation pending) | Verify mixed C/C++23 builds and mutation tests |
+| 2 · Pilot | 🟦 In progress (pilot pattern accepted; full combined runtime suite still pending) | Port `tilescan` 1:1 and catch all five mutations |
+| 3 · Full 1:1 port | 🟦 In progress (24 of 24 ports integrated at `692c454`; runtime suite, loader/contract and release/live-game checks pending) | Account for all 24 modules and verify behaviour in game |
 | 4 · Modernization | ⬜ Pending | Apply modern C++ where useful and recheck against the verified port |
 
 ## Downloads
@@ -21,7 +21,7 @@ Download the ready-made DLL:
 - Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3826423359 (after subscribing, run `install.bat` in the mod's folder)
 - or build it yourself (below), or take it from the latest run under **Actions**
 
-Created with the help of AI (Claude by Anthropic). Tested in game by JGdaCaesar.
+Created with AI assistance.
 
 The mod does not appear in the game launcher's mod list: it is a DLL in the game folder, not a `.pack` mod. It is
 active whenever `dinput8.dll` is in the game folder; the STATUS lines in `rome2fix.log` show which fixes are on.
@@ -60,31 +60,31 @@ with the Attila fix, with a 32-bit | 64-bit switch and a button for 64-bit Rome 
 
 | File | What it does |
 |---|---|
-| `src/main.c` | Entry point: Windows loads this `dinput8.dll` with the game's DLL, before the game's own start-up code; the six dinput8 exports go on to Windows' own `dinput8.dll`; installs the fixes, `rome2fix.ini`, the STATUS lines in `rome2fix.log` |
-| `src/base.c`, `src/base.h` | What every fix uses: the game module, the log, and the one way game code is found (the `//@` sites, byte-checked) and changed. C library calls only from what `ntdll.dll` exports |
+| `src/main.cpp` | Entry point: Windows loads this `dinput8.dll` with the game's DLL, before the game's own start-up code; the six dinput8 exports go on to Windows' own `dinput8.dll`; installs the fixes, `rome2fix.ini`, the STATUS lines in `rome2fix.log` |
+| `src/base.cpp`, `src/base.h` | What every fix uses: the game module, the log, and the one way game code is found (the `//@` sites, byte-checked) and changed. C library calls only from what `ntdll.dll` exports |
 | `src/*.sites.h` | Written by `tools/sites.py` from each fix's `//@` lines: the address and a byte hash of every game function the fix touches, per build (Steam 69CE2041, "pantheon" beta 6AB978BD, GOG 6A564E92). A fix whose bytes do not match skips itself and says so in `rome2fix.log` |
-| `src/frame.c` | One hook on the game's main loop: frame count, the end of a load, the fixes' once-a-frame checks; `fps_log.csv` while `fps_on.txt` is in the game folder |
-| `src/tilescan.c` | The tile feedback scan: runs of identical entries counted in one step, same counters and list order |
-| `src/round.c` | About 1,200 x87 float-to-integer conversions that switch the rounding mode, rewritten with `fisttp` / SSE4.1 `roundss` |
-| `src/sort.c` | Two render-list sorts as key extraction plus radix sort (same order), and the soldiers' draw lists sorted on up to 4 threads |
-| `src/fileio.c` | Loading: `.pack` files read through the Windows file cache; the unpacked save read through a 64 KB buffer |
-| `src/strfix.c` | Loading: four string helpers with 16-byte compares and `memcpy`, same results |
-| `src/attrcache.c` | Loading: missing loose-file folders remembered (cleared when a watched folder changes) |
-| `src/soundguard.c` | A sound without a buffer is left out of the mix for that moment instead of crashing the game |
-| `src/cull.c` | Culling: small parts of far-away soldiers not drawn (Light by default) |
-| `src/heap.c`, `src/heap.h` | The game's allocator with 8 pools (opt-in, off by default), on `third_party/dlmalloc` |
-| `src/uicache.c` | Battle UI cache: the unit cards (`cards_panel`) drawn from a cache about 15 times a second and on input |
-| `src/gfx.c`, `src/gfx.h` | The game's renderer as the Direct3D parts use it: device, swap chain and window read from the game's own renderer object; nothing of Windows' D3D11 / DXGI is hooked |
-| `src/panel.c`, `src/panel.h` | The F8 panel (Culling, What's new, the add-on's page), its pop-ups, the FPS counter and the main-menu label |
-| `src/menuver.c` | Tells the panel when the game's menus are up, for the "Engine Fix 2.5" label |
-| `src/addon.c`, `src/addon.h` | The DLSS / FSR add-on's game side (only with `<game>\FrameBridge\helper64.exe`): render size, sub-pixel jitter, the HUD-less point |
-| `src/helper.c`, `src/fgb_proto.h` | The add-on's helper side: starts `helper64.exe` and hands it every frame through shared textures and fences |
-| `src/motion.c`, `src/fgb_motion_api.h` | Motion vectors of moving models (soldiers, horses, campaign models, plants) for the add-on |
+| `src/frame.cpp` | One hook on the game's main loop: frame count, the end of a load, the fixes' once-a-frame checks; `fps_log.csv` while `fps_on.txt` is in the game folder |
+| `src/tilescan.cpp` | The tile feedback scan: runs of identical entries counted in one step, same counters and list order |
+| `src/round.cpp` | About 1,200 x87 float-to-integer conversions that switch the rounding mode, rewritten with `fisttp` / SSE4.1 `roundss` |
+| `src/sort.cpp` | Two render-list sorts as key extraction plus radix sort (same order), and the soldiers' draw lists sorted on up to 4 threads |
+| `src/fileio.cpp` | Loading: `.pack` files read through the Windows file cache; the unpacked save read through a 64 KB buffer |
+| `src/strfix.cpp` | Loading: four string helpers with 16-byte compares and `memcpy`, same results |
+| `src/attrcache.cpp` | Loading: missing loose-file folders remembered (cleared when a watched folder changes) |
+| `src/soundguard.cpp` | A sound without a buffer is left out of the mix for that moment instead of crashing the game |
+| `src/cull.cpp` | Culling: small parts of far-away soldiers not drawn (Light by default) |
+| `src/heap.cpp`, `src/heap.h` | The game's allocator with 8 pools (opt-in, off by default), on `third_party/dlmalloc` |
+| `src/uicache.cpp` | Battle UI cache: the unit cards (`cards_panel`) drawn from a cache about 15 times a second and on input |
+| `src/gfx.cpp`, `src/gfx.h` | The game's renderer as the Direct3D parts use it: device, swap chain and window read from the game's own renderer object; nothing of Windows' D3D11 / DXGI is hooked |
+| `src/panel.cpp`, `src/panel.h` | The F8 panel (Culling, What's new, the add-on's page), its pop-ups, the FPS counter and the main-menu label |
+| `src/menuver.cpp` | Tells the panel when the game's menus are up, for the "Engine Fix 2.5" label |
+| `src/addon.cpp`, `src/addon.h` | The DLSS / FSR add-on's game side (only with `<game>\FrameBridge\helper64.exe`): render size, sub-pixel jitter, the HUD-less point |
+| `src/helper.cpp`, `src/fgb_proto.h` | The add-on's helper side: starts `helper64.exe` and hands it every frame through shared textures and fences |
+| `src/motion.cpp`, `src/fgb_motion_api.h` | Motion vectors of moving models (soldiers, horses, campaign models, plants) for the add-on |
 | `src/reshade.cpp` | ReShade's effects at the add-on's HUD-less point, with the scene depth |
-| `src/script.c` | For modders: loose Lua scripts (`lua_ext` folder) and a Lua console inside the game's own Lua |
-| `src/plugins.c` | Loads `<game>\plugins\*.dll` in name order once all fixes are in |
-| `src/diag.c`, `src/memwatch.c` | `rome2fix.log` (kept under 1 MB), system lines, crash records and a minidump, the address-space watch |
-| `src/update.c` | New versions from the Steam Workshop copy, and Steam's Play opening Total War Mod Manager (files only, no network) |
+| `src/script.cpp` | For modders: loose Lua scripts (`lua_ext` folder) and a Lua console inside the game's own Lua |
+| `src/plugins.cpp` | Loads `<game>\plugins\*.dll` in name order once all fixes are in |
+| `src/diag.cpp`, `src/memwatch.cpp` | `rome2fix.log` (kept under 1 MB), system lines, crash records and a minidump, the address-space watch |
+| `src/update.cpp` | New versions from the Steam Workshop copy, and Steam's Play opening Total War Mod Manager (files only, no network) |
 | `src/*.bc.h` | Compiled shaders, written by `tools/*_gen.c` from the HLSL there, so the game needs no shader compiler |
 | `src/version.h`, `src/dinput8.def`, `src/dinput8.rc`, `src/ntdll_crt.def` | Version, the exports, the version resource, the C functions taken from `ntdll.dll` |
 | `tests/` | One test per fix (see Tests) |
@@ -104,23 +104,27 @@ x86_64 host), with its `bin` folder on `PATH`. Then run:
 build.bat
 ```
 
-The DLL lands in `build\dinput8.dll`. The build is reproducible: with the same llvm-mingw version
-you get exactly the same file as the released one. Compare the SHA-256
-(`certutil -hashfile build\dinput8.dll SHA256`) with [dinput8.dll.sha256](dinput8.dll.sha256). Always build it
-under the name `dinput8.dll`: the name is stored inside the file.
+The DLL lands in `build\dinput8.dll`. Repeated builds with the same llvm-mingw version are
+reproducible, but the current C++23 fork is not the upstream released C DLL. The current fork's
+unreleased 484864-byte DLL has SHA-256
+`6ca71083d93eac84e5fa1b1e056845adaa5f7a2137d7f2c1f39750b5d4e7de71`; the digest in
+[dinput8.dll.sha256](dinput8.dll.sha256) remains the upstream released C hash
+`670cdbd08d56d095f28db49b51fc23cc1a6cdb00f0261ce2e5ac7bc8ea9c47ea`. Always build under
+the name `dinput8.dll`: the name is stored inside the file.
 
 ### Automated builds
 
 Every commit is also built on GitHub's own machines by
 [.github/workflows/build.yml](.github/workflows/build.yml), with the compiler downloaded from its
 official release (checksum pinned). The run then compares the SHA-256 of that DLL with
-[dinput8.dll.sha256](dinput8.dll.sha256), the hash of the DLL released on the Steam Workshop, and
-fails if they differ. Open the latest run under **Actions**: its summary shows both hashes, and the
-DLL itself can be downloaded there. Builds also carry a signed build attestation
+[dinput8.dll.sha256](dinput8.dll.sha256), the upstream released C hash, and fails if they differ.
+CI still checks that upstream digest and will reject the changed C++ fork DLL; neither CI nor the
+digest was edited for the migration. Open the latest run under **Actions**: its summary shows both
+hashes, and the DLL itself can be downloaded there. Builds also carry a signed build attestation
 (`gh attestation verify dinput8.dll -R JSa25/Rome2CPUPerfFix`).
 
 The Nexus Mods file is uploaded by [.github/workflows/nexus.yml](.github/workflows/nexus.yml) (started by hand):
-it builds the DLL the same way, stops unless the hash matches the released one, zips it with
+it builds the DLL the same way, stops unless the hash matches the upstream released C hash, zips it with
 `Rome2CPUPerfFix_README.txt` and adds it to the Nexus file as a new version.
 
 ## Tests
@@ -132,11 +136,14 @@ DLL mapped, and the Steam game DLL started from a private copy). The tests run t
 replacements and compare the results. They need your copies of the game's `empire.retail.dll` (not included here;
 `GAME=`, `BETA=`, `GOG=` give their paths).
 
-For development on a machine with only the Steam build, `STEAM_ONLY=1 sh build.sh` (with `GAME=` pointing at the
-Steam `empire.retail.dll`) runs the same checks against the Steam file only: `tools/sites.py` verifies the Steam
-column of each committed site table without writing anything, every test and broken copy runs once on the Steam
-file, and the beta / GOG fixture checks and loader modes are skipped. The default remains the strict three-build
-run; three-build validation is deferred to release.
+For development on a machine with only the Steam build, set `STEAM_ONLY=1`, `GAME=` to the Steam
+`empire.retail.dll`, and `STEAMDIR=` to the Steam game folder before running `sh build.sh`. `STEAMDIR`
+supplies the private DLL copy used by the late/normal loader checks and the default `data\data.pack`
+location; set `PACK=` to override that pack file. The opt-in run verifies the Steam column of each
+committed site table without writing anything, runs every test and broken copy once on the Steam file,
+and skips the beta / GOG fixture checks and loader modes. The default remains the strict three-build
+run; three-build validation is deferred to release. The 24-port runtime suite and loader/contract
+checks are pending, as are live campaign/battle and beta/GOG release validation.
 
 ## License
 

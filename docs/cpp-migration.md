@@ -10,11 +10,13 @@ module at a time. Start modernization only after verifying the complete port.
 This gives us a clean baseline for isolating language and ABI regressions
 from later design changes.
 
-At `e2ff32d`, the DLL has 24 C translation units and one C++17 unit
-(`reshade.cpp`), about 8,200 implementation lines in total. Of 30 headers,
-17 are generated site tables and five contain shader bytecode. Keep tests in C
-where practical. Leave the mod manager, vendored code and shader generators
-alone. Change build and test tooling only as needed for mixed-language support.
+Historical baseline at `e2ff32d`: the DLL had 24 C translation units and one
+C++17 unit (`reshade.cpp`), about 8,200 implementation lines in total. Of 30
+headers, 17 were generated site tables and five contained shader bytecode.
+Keep tests in C where practical. Leave the mod manager, vendored code and
+shader generators alone. Change build and test tooling only as needed for
+mixed-language support. The current integrated results are recorded separately
+below.
 
 ## Invariants for every change
 
@@ -53,6 +55,9 @@ ReShade C++ unit and document any retained C modules separately. Modernizing
 an already ported module does not increment the count.
 
 ### 0. Record the baseline — build owner
+
+The phase 0 and phase 1 evidence below is historical baseline and build-
+infrastructure evidence, not the current 24-port result.
 
 - [x] Record commit, compiler version, environment, DLL hash, PE architecture,
       entry point, exports, imports and test results. Build twice from clean
@@ -113,8 +118,8 @@ totals: 172 of 188 `broken` lines caught, 1 not caught (helper 15), 15 not run
 DLL + loader + contract run (`ONLY=dll STEAM_ONLY=1`, inside the lock,
 21:17:34–21:17:45): **all five loader modes passed** (mapped, ini, again,
 late, normal). Contract with the released 2.4 DLL (SHA-256 `1bbaf0b2…`,
-downloaded from the official upstream release, version marker 24, kept outside
-the repo at the `OLD` path): STATUS blocks match in all three modes (mapped:
+downloaded from the official upstream release, version marker 24, and kept
+outside the repository): STATUS blocks match in all three modes (mapped:
 all 8 fixes on; ini: 6 of 8; normal: all 8 on), version marker 25 ≥ 24, all
 five old exports present in the new DLL (nine total). `tools/contract.py`'s
 hardcoded objdump path was fixed to derive from `CC`/`OBJDUMP`. Both production
@@ -186,14 +191,12 @@ have internal linkage in both languages. reshade.cpp's own
 `extern "C" void say(const char *fmt, ...);` declaration is unchanged and still
 matches the guarded `base.h`.
 
-Test seam plan for [addon_test.c](../tests/addon_test.c), which `#include`s
-`../src/helper.c` directly with every `fgb_*` renamed to `real_fgb_*`: a C test
-cannot include a C++ source, so when `helper.c` is ported (phase 3) the seam
-becomes a small C++ shim translation unit that keeps the `#define` + `#include`
-of `helper.cpp` and exposes the `real_fgb_*` entry points with C linkage; the
-unchanged C test then links that shim plus helper's own object like any other
-module. Implement it with the phase 3 helper port, not before; until then
-helper.c stays C and the direct inclusion keeps working.
+The original test-seam plan for [addon_test.c](../tests/addon_test.c) directly
+included `../src/helper.c` with every `fgb_*` renamed to `real_fgb_*`. The
+integrated port uses `tests/helper_shim.cpp`: a small C++ shim keeps the
+`#define` + `#include` of `helper.cpp` and exposes the `real_fgb_*` entry points
+with C linkage, so the unchanged C test links the shim and helper's own object.
+This supersedes the historical direct-include plan.
 
 Checks run (pinned llvm-mingw 20261006, SHA-256 verified against the CI pin,
 kept outside the repo; CPU-only, no game/GPU/window tests, so no test lock):
@@ -255,7 +258,7 @@ sources and real duplicates still fail); the filtered `ONLY=` check propagates
 `src1` errors explicitly before invoking Python (previously the error was
 swallowed by command substitution and Python ran with an empty argument); and
 the `addon_broken.py` invocation passes `CC`/`CXX` as native Windows paths via
-`cygpath -m` (MSYS `/c/...` paths fail with Windows Python). Full shell run,
+`cygpath -m` (MSYS-style paths fail with Windows Python). Full shell run,
 behavioural tests and site checks remain blocked by the missing game fixtures;
 the tracker stays blocked.
 
@@ -266,15 +269,20 @@ lifetimes. Limit edits to the extension change and fixes required for C++23
 compilation, correct semantics and linkage. Explain any unavoidable deviations.
 Defer RAII conversions, new abstractions, container changes and cleanup to phase 4.
 
-- [ ] Try `src/tilescan.c` first. Keep its algorithm and public interface intact.
+- [x] Port `src/tilescan.cpp` first. Keep its algorithm and public interface intact.
       Address C++ diagnostics individually. Check lifetime, aliasing, narrowing,
-      signed arithmetic and pointer conversions before introducing casts.
+      signed arithmetic and pointer conversions before introducing casts. The
+      reviewed mechanical port does not by itself verify the phase.
 - [ ] Run `ONLY=tilescan sh build.sh` in Git Bash with all three inputs. Confirm
       all five existing mutations are still detected. Build the production DLL,
-      run the full suite and compare the binary interface to baseline.
-- [ ] Document the accepted diff pattern and any exceptions. If the pilot needs
-      a new ABI, allocator or assembly design, resolve that separately before
-      handing out repetitive work.
+      run the full suite and compare the binary interface to baseline. The full
+      combined runtime suite remains pending.
+- [x] Document the accepted diff pattern and any exceptions. The accepted pilot
+      pattern uses guarded explicit `extern "C"` declarations at C and assembly
+      boundaries, internal asm labels for symbol spelling, direct casts for C++
+      conversions, constant-initialized fallback wrappers, and the
+      `tests/helper_shim.cpp` C-linkage shim for the C addon test. Any new ABI,
+      allocator or assembly design still requires separate review.
 
 ### 3. Complete the 1:1 port — one module at a time
 
@@ -325,15 +333,48 @@ invariant it enforces and rerun the affected tests against the phase 3 reference
       the same acceptance checks. Document deliberate low-level code retained
       for ABI, runtime or performance reasons.
 
-## Integration candidate status (interim — 2026-12-21, snapshot `bd674ab`)
+## Current integrated status — `692c454`
 
-Twenty-two of the 24 original C modules are reviewed and assembled as integration
-candidates in this snapshot, enumerated from `src/*.cpp` excluding the
+All 24 original C translation units have been mechanically ported 1:1 to C++23,
+independently reviewed and integrated at `692c454`; the pre-existing
+`reshade.cpp` is also included. No original C module remains. These are
+integration results, not phase verification.
+
+- Both production build paths (`build.bat` and the `build.sh` DLL step) produced
+  the same 484864-byte DLL, SHA-256
+  `6ca71083d93eac84e5fa1b1e056845adaa5f7a2137d7f2c1f39750b5d4e7de71`.
+  This is the unreleased fork digest, distinct from the upstream released C
+  digest `670cdbd08d56d095f28db49b51fc23cc1a6cdb00f0261ce2e5ac7bc8ea9c47ea`
+  in [dinput8.dll.sha256](../dinput8.dll.sha256). CI still checks the upstream
+  digest and will reject the changed DLL; CI and the digest are unchanged.
+- Steam validation verified 107 sites. PE inspection found entry `0x1EC0`
+  `_DllMain@12`, the same 9 exports and the same 5 import DLLs (`ntdll.dll`,
+  `KERNEL32.dll`, `USER32.dll`, `ADVAPI32.dll`, `GDI32.dll`), and no startup
+  constructors.
+- For a current Steam-only run, set `GAME=` to the Steam `empire.retail.dll`
+  and `STEAMDIR=` to the Steam game folder. `STEAMDIR` supplies the private
+  loader DLL copy and the default `data\data.pack`; `PACK=` overrides the pack.
+- C++ addon: 24/24 caught. Mutation 19 is an intentional missing assembly
+  argument case and causes an exception, which is the expected catch.
+- The accepted pilot pattern is explicit C linkage, internal asm labels, direct
+  casts, constant-initialized fallback wrappers and the helper shim described
+  in phase 2.
+- The earlier `bd674ab` loader/contract results below are historical for that
+  snapshot, not results for the 24-port integration. The current runtime suite
+  and 24-port loader/contract checks are pending. Live campaign/battle and
+  beta/GOG release validation are deferred.
+
+No phase completion is claimed beyond this evidence.
+
+## Historical integration evidence — snapshot `bd674ab` (not current)
+
+The earlier snapshot had twenty-two of the 24 original C modules reviewed and
+assembled as integration candidates, enumerated from `src/*.cpp` excluding the
 pre-existing `reshade.cpp`: `attrcache`, `base`, `diag`, `fileio`, `frame`,
 `gfx`, `heap`, `helper`, `main`, `memwatch`, `menuver`, `motion`, `panel`,
 `plugins`, `round`, `script`, `sort`, `soundguard`, `strfix`, `tilescan`,
-`uicache` and `update`. Only `addon` and `cull` remain C. Phase 3 is in
-progress; these are not verified phase completions.
+`uicache` and `update`. Only `addon` and `cull` remained C at that snapshot.
+Phase 3 was in progress; these were not verified phase completions.
 
 - The baseline Steam panel's 39 mismatches are resolved by the test-only 240 Hz
   monitor fixture in `02463e9`, matching the original REF hashes. The C++ panel
