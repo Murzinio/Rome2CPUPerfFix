@@ -40,6 +40,7 @@
 //@ ad_swapdesc   0x149AF40 0xF1    the game's swap chain: at +0xB4 mov eax,[ecx]; call [eax+28h] (CreateSwapChain)
 //@ ad_fullscreen 0x14A0C80 0x9D    renderer slot 50h, thiscall (byte fullscreen) ret 4: at +0x79 mov ecx,[eax]; push eax; call [ecx+28h]
 //@ ad_fx         0x1503750 0x6E    the transparent-effects stage: its call at +0x63 (thiscall, 6 args, ret 18h)
+#define CINTERFACE   // the COM interfaces as C structs with lpVtbl, as in the C build (addon.h's COBJMACROS)
 #include "addon.h"
 #include "gfx.h"
 #include "panel.h"
@@ -276,7 +277,7 @@ static int bc_has(const void *bc, SIZE_T len, const char *s) {   // the bytecode
     return 0;
 }
 static const uint8_t *dxbc_chunk(const void *bc, SIZE_T len, const char *tag, uint32_t *n) {   // a chunk of a DXBC container
-    const uint8_t *b = bc;
+    const uint8_t *b = (const uint8_t *)bc;
     uint32_t nc, off, sz;
     if (len < 32 || memcmp(b, "DXBC", 4)) return NULL;
     memcpy(&nc, b + 28, 4);
@@ -361,7 +362,7 @@ static int vs_ocean(const void *vs) {
 }
 typedef HRESULT(__stdcall *make_fn)(ID3D11Device *, const void *, SIZE_T, ID3D11ClassLinkage *, void **);
 // in place of the factory's call of the device's create method (the stub below puts the method first)
-HRESULT __stdcall addon_shader_made(make_fn make, ID3D11Device *dev, const void *bc, SIZE_T len, ID3D11ClassLinkage *cl, void **out) {
+extern "C" HRESULT __stdcall addon_shader_made(make_fn make, ID3D11Device *dev, const void *bc, SIZE_T len, ID3D11ClassLinkage *cl, void **out) {
     HRESULT hr = make(dev, bc, len, cl, out);
     if (SUCCEEDED(hr) && out && *out && bc) {
         int t = program_type(bc, len);
@@ -378,7 +379,7 @@ __asm__(".text\n .globl _addon_shader_stub\n_addon_shader_stub:\n"
         " pushl 0x3C(%esp)\n"
         " pushl %ecx\n"
         " jmp _addon_shader_made@24\n");
-void addon_shader_stub(void);
+extern "C" void addon_shader_stub(void);
 
 // the game's input layouts, every one from the device's creation on (the motion pass records them before its own start,
 // as 2.4.1: the game makes most of them while loading, before its swap chain)
@@ -482,7 +483,7 @@ static struct cam *cam_find(ID3D11Resource *r, int add) {   // r is a camera buf
     ID3D11Buffer_GetDesc((ID3D11Buffer *)r, &d);
     struct cam *e = &g_cam[g_ncam];
     D3D11_BUFFER_DESC od = {d.ByteWidth, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
-    if (FAILED(ID3D11Device_CreateBuffer(gfx_device(), &od, NULL, &e->ours))) return e->ours = NULL, NULL;
+    if (FAILED(ID3D11Device_CreateBuffer(gfx_device(), &od, NULL, &e->ours))) return e->ours = NULL, (struct cam *)NULL;
     ID3D11Resource_AddRef(r);
     e->game = (ID3D11Buffer *)r, e->size = d.ByteWidth, e->valid = e->bl_valid = 0, e->bl = NULL;
     g_ncam++;
@@ -701,9 +702,9 @@ static int crop_init(void) {
     ID3D11Device1 *dev1 = NULL;
     D3D_FEATURE_LEVEL fl = ID3D11Device_GetFeatureLevel(dev);
     UINT sflags = ID3D11Device_GetCreationFlags(dev) & D3D11_CREATE_DEVICE_SINGLETHREADED ? D3D11_1_CREATE_DEVICE_CONTEXT_STATE_SINGLETHREADED : 0;
-    int ok = SUCCEEDED(ID3D11Device_QueryInterface(dev, &IID_ID3D11Device1, (void **)&dev1)) &&
-             SUCCEEDED(ID3D11DeviceContext_QueryInterface(gfx_context(), &IID_ID3D11DeviceContext1, (void **)&g_ctx1)) &&
-             SUCCEEDED(ID3D11Device1_CreateDeviceContextState(dev1, sflags, &fl, 1, D3D11_SDK_VERSION, &IID_ID3D11Device, NULL, &g_crop_state)) &&
+    int ok = SUCCEEDED(ID3D11Device_QueryInterface(dev, IID_ID3D11Device1, (void **)&dev1)) &&
+             SUCCEEDED(ID3D11DeviceContext_QueryInterface(gfx_context(), IID_ID3D11DeviceContext1, (void **)&g_ctx1)) &&
+             SUCCEEDED(ID3D11Device1_CreateDeviceContextState(dev1, sflags, &fl, 1, D3D11_SDK_VERSION, IID_ID3D11Device, NULL, &g_crop_state)) &&
              SUCCEEDED(ID3D11Device_CreateVertexShader(dev, addon_crop_vs, sizeof addon_crop_vs, NULL, &g_crop_vs)) &&
              SUCCEEDED(ID3D11Device_CreatePixelShader(dev, addon_crop_ps, sizeof addon_crop_ps, NULL, &g_crop_ps));
     if (dev1) ID3D11Device1_Release(dev1);
@@ -719,8 +720,8 @@ static ID3D11Texture2D *crop_tex(int i, DXGI_FORMAT res, DXGI_FORMAT view, UINT 
         if (i) ID3D11RenderTargetView_Release(g_crop_rtv), g_crop_rtv = NULL;
         ID3D11Texture2D_Release(g_crop[i]), g_crop[i] = NULL;
     }
-    D3D11_TEXTURE2D_DESC nd = {w, h, 1, 1, res, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | (i ? D3D11_BIND_RENDER_TARGET : 0), 0, 0};
-    D3D11_SHADER_RESOURCE_VIEW_DESC sd = {view, D3D11_SRV_DIMENSION_TEXTURE2D, .Texture2D = {0, 1}};
+    D3D11_TEXTURE2D_DESC nd = {w, h, 1, 1, res, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | (UINT)(i ? D3D11_BIND_RENDER_TARGET : 0), 0, 0};
+    D3D11_SHADER_RESOURCE_VIEW_DESC sd = {.Format = view, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, .Texture2D = {0, 1}};
     ID3D11Device *dev = gfx_device();
     if (FAILED(ID3D11Device_CreateTexture2D(dev, &nd, NULL, &g_crop[i]))) return g_crop[i] = NULL;
     if (FAILED(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)g_crop[i], &sd, &g_crop_srv[i])) ||
@@ -915,7 +916,7 @@ static void __stdcall my_update(ID3D11DeviceContext *c, ID3D11Resource *r, UINT 
 static ID3D11Resource *backbuffer(void) {
     ID3D11Resource *r = NULL;
     IDXGISwapChain *sc = gfx_swapchain();
-    if (sc && FAILED(IDXGISwapChain_GetBuffer(sc, 0, &IID_ID3D11Resource, (void **)&r))) r = NULL;
+    if (sc && FAILED(IDXGISwapChain_GetBuffer(sc, 0, IID_ID3D11Resource, (void **)&r))) r = NULL;
     return r;
 }
 static void view_read(int i, void *view) {   // a reference is held so that another view at the same address cannot inherit the answer
@@ -1025,7 +1026,8 @@ static uint8_t __thiscall my_set_ds(uint8_t *c, void *st, uint8_t ref) {
     uint8_t *o = AT(c, 0x6C, uint8_t *);
     ID3D11DepthStencilState *s = o ? AT(o, 0x3C, ID3D11DepthStencilState *) : NULL;
     if (s != last) {
-        D3D11_DEPTH_STENCIL_DESC d = {.DepthEnable = TRUE};   // no state = D3D's default: depth test on
+        D3D11_DEPTH_STENCIL_DESC d = {};   // no state = D3D's default: depth test on
+        d.DepthEnable = TRUE;
         if (s) ID3D11DepthStencilState_GetDesc(s, &d);
         g_dss_depth = d.DepthEnable, last = s;
     }
@@ -1101,7 +1103,7 @@ static void hook_class(IDXGISwapChain *native) {
     IDXGISwapChain1 *s1 = NULL;
     slot_hook(vt, offsetof(IDXGISwapChainVtbl, GetDesc) / sizeof(void *), (void *)my_getdesc, (void **)&r_getdesc, "GetDesc");
     slot_hook(vt, offsetof(IDXGISwapChainVtbl, GetFullscreenState) / sizeof(void *), (void *)my_getfs, (void **)&r_getfs, "GetFullscreenState");
-    if (SUCCEEDED(IDXGISwapChain_QueryInterface(native, &IID_IDXGISwapChain1, (void **)&s1))) {   // GetHwnd: where IDXGISwapChain1 is the same object
+    if (SUCCEEDED(IDXGISwapChain_QueryInterface(native, IID_IDXGISwapChain1, (void **)&s1))) {   // GetHwnd: where IDXGISwapChain1 is the same object
         if ((void *)s1 == (void *)native) slot_hook(vt, offsetof(IDXGISwapChain1Vtbl, GetHwnd) / sizeof(void *), (void *)my_gethwnd, (void **)&r_gethwnd, "GetHwnd");
         IDXGISwapChain1_Release(s1);
     }
@@ -1109,8 +1111,8 @@ static void hook_class(IDXGISwapChain *native) {
 static int g_creating;
 static int sc_is_ours(void *native) {   // reshade.cpp, from ReShade's init_swapchain event: the game's swap chain is being made
     if (!g_creating || !native) return 0;
-    g_native = native;
-    if (g_hid_wnd) hook_class(native);   // ReShade's runtime asks for the window right away
+    g_native = (IDXGISwapChain *)native;
+    if (g_hid_wnd) hook_class((IDXGISwapChain *)native);   // ReShade's runtime asks for the window right away
     return 1;
 }
 // The far plane the 2.4.1 add-on set is in the player's ReShade preset; it logged it in rome2fix.log, so the first start of
@@ -1124,7 +1126,7 @@ static void rs_migrate(const wchar_t *state) {
     _snwprintf(p, MAX_PATH, L"%ls\\rome2fix.log", g_dir);
     HANDLE f = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) return;
-    LARGE_INTEGER size = {0};
+    LARGE_INTEGER size = {};
     GetFileSizeEx(f, &size);
     if (size.QuadPart > (LONGLONG)sizeof t - 1) SetFilePointer(f, -(LONG)(sizeof t - 1), NULL, FILE_END);   // the newest part
     ReadFile(f, t, sizeof t - 1, &got, NULL);
@@ -1160,15 +1162,20 @@ static void reshade_find(void) {   // ReShade as the game's dxgi.dll or d3d11.dl
 }
 static HWND hidden_window(UINT w, UINT h) {
     if (!g_hid_wnd) {
-        WNDCLASSW wc = {.lpfnWndProc = DefWindowProcW, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"fgb_hidden"};
+        WNDCLASSW wc = {};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(NULL);
+        wc.lpszClassName = L"fgb_hidden";
         RegisterClassW(&wc);
         g_hid_wnd = CreateWindowExW(0, L"fgb_hidden", L"", WS_POPUP, 0, 0, (int)w, (int)h, NULL, NULL, wc.hInstance, NULL);
     } else SetWindowPos(g_hid_wnd, NULL, 0, 0, (int)w, (int)h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     return g_hid_wnd;
 }
 static unsigned refresh_hz(HWND w) {   // the screen the game's window is on (the frame cap's Auto)
-    MONITORINFOEXW mi = {.cbSize = sizeof mi};
-    DEVMODEW dm = {.dmSize = sizeof dm};
+    MONITORINFOEXW mi = {};
+    mi.cbSize = sizeof mi;
+    DEVMODEW dm = {};
+    dm.dmSize = sizeof dm;
     HMONITOR m = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
     if (!m || !GetMonitorInfoW(m, (MONITORINFO *)&mi) || !EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm)) return 0;
     return dm.dmDisplayFrequency > 1 ? dm.dmDisplayFrequency : 0;   // 0 / 1: "the hardware's default"
@@ -1222,7 +1229,7 @@ static HRESULT __stdcall my_create(IDXGIFactory *f, IUnknown *dev, DXGI_SWAP_CHA
     uint8_t *r = gfx_renderer();
     if (!r || !d || out != &AT(r, 0x13C, IDXGISwapChain *)) return IDXGIFactory_CreateSwapChain(f, dev, d, out);   // the second one (+140h): as it is
     DXGI_SWAP_CHAIN_DESC c = *d;
-    RECT rc = {0};
+    RECT rc = {};
     GetClientRect(d->OutputWindow, &rc);
     UINT w = d->BufferDesc.Width ? d->BufferDesc.Width : (UINT)rc.right, h = d->BufferDesc.Height ? d->BufferDesc.Height : (UINT)rc.bottom;
     g_tid = GetCurrentThreadId();
@@ -1316,7 +1323,7 @@ static uintptr_t __thiscall my_present(uint8_t *r, uintptr_t a, uintptr_t b) {
     int hidden = g_hid_sc && AT(r, 0x13C, IDXGISwapChain *) == g_hid_sc;
     ID3D11Resource *bb = hidden ? backbuffer() : NULL;
     if (g_state == 1 && hidden) {
-        D3D11_TEXTURE2D_DESC td = {0};
+        D3D11_TEXTURE2D_DESC td = {};
         if (bb) ID3D11Texture2D_GetDesc((ID3D11Texture2D *)bb, &td);
         if (!bb || td.Width != g_w || td.Height != g_h || !fgb_active()) {   // shortcut: off for the session; the game restarts to get it back
             int alive = fgb_active();
@@ -1398,6 +1405,7 @@ static void device_gone(void) {
 }
 
 // ---------------------------------------------------------------------- the exports other mods call (fgb_motion_api.h)
+extern "C" {
 ID3D11Texture2D *__cdecl fgb_motion_vectors(FgbMotionInfo *info) {
     if (!info || info->size < sizeof *info) return NULL;
     info->version = FGB_MOTION_API_VERSION;
@@ -1439,6 +1447,7 @@ void *__cdecl fgb_d3d11_original(unsigned slot) {
     HMODULE d3d = GetModuleHandleW(L"d3d11.dll");
     return fn && d3d && module_of(fn) == d3d ? fn : NULL;
 }
+}
 
 // --------------------------------------------------------------------------------------------------------- the install
 static void patch_call(uint8_t *at, unsigned n, const char *pre, const void *to) {   // n bytes at `at` become pre; call to; nops
@@ -1476,7 +1485,7 @@ int addon_install(void) {
                ct[0x98 / 4] != at[SET_VP] || ct[0x9C / 4] != at[GET_VP] || call_target(at[LOCKS] + 0x33) != at[MAP]))
         ok = 0, say("upscaling add-on: the renderer's function tables are not the known ones");
     if (!ok) return say("this game build is not supported by the upscaling add-on - it stays off (the game runs as without it)"), 0;
-    g_ps = VirtualAlloc(NULL, NPS * sizeof *g_ps + NVS * sizeof *g_vs, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    g_ps = (struct psinfo *)VirtualAlloc(NULL, NPS * sizeof *g_ps + NVS * sizeof *g_vs, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!g_ps || !gfx_on_device_gone(device_gone)) return say("upscaling add-on: no room for its hooks - it stays off"), 0;
     g_vs = (struct vsinfo *)(g_ps + NPS);
 
@@ -1504,29 +1513,29 @@ int addon_install(void) {
     panel_key(KEY_VK[S.key], KEY_NAME[S.key]);
     show();
 
-    g_map = (void *)at[MAP];
-    g_fx = call_target(at[FX] + 0x63);
+    g_map = (uint8_t(__thiscall *)(uint8_t *, ID3D11Resource *, UINT, D3D11_MAP, void **, UINT *, UINT *, UINT))at[MAP];
+    g_fx = (uintptr_t(__thiscall *)(void *, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t))call_target(at[FX] + 0x63);
     static const uint16_t lock[4] = {0x33, 0x9C, 0xFC, 0x153}, unlock[4] = {0x1E, 0x50, 0x80, 0xAE};
-    for (int i = 0; i < 4; i++) call_to(at[LOCKS] + lock[i], my_map);
-    for (int i = 0; i < 4; i++) patch_call(at[UNLOCKS] + unlock[i], 5, "", my_unmap);        // mov ecx,[eax]; call [ecx+3Ch]
-    patch_call(at[UPDATE] + 0x29, 10, "\x52\x50", my_update);                                 // mov ecx,[eax]; push edx; push eax; call [ecx+0C0h]
-    patch_call(at[SET_VP] + 0x104, 8, "", my_rsvp);                                           // mov ecx,[eax]; call [ecx+0B0h]
-    patch_call(at[PS_CB] + 0x4E, 6, "\x51", my_pscb);                                         // mov edx,[ecx]; push ecx; call [edx+40h]
-    patch_call(at[PS_SAMP] + 0x44, 6, "\x51", my_pssamp);                                     // mov edx,[ecx]; push ecx; call [edx+28h]
-    patch_call(at[SWAPDESC] + 0xB4, 5, "", my_create);                                        // mov eax,[ecx]; call [eax+28h]
-    patch_call(at[FULLSCREEN] + 0x79, 6, "\x50", my_setfs);                                   // mov ecx,[eax]; push eax; call [ecx+28h]
+    for (int i = 0; i < 4; i++) call_to(at[LOCKS] + lock[i], (const void *)my_map);
+    for (int i = 0; i < 4; i++) patch_call(at[UNLOCKS] + unlock[i], 5, "", (const void *)my_unmap);        // mov ecx,[eax]; call [ecx+3Ch]
+    patch_call(at[UPDATE] + 0x29, 10, "\x52\x50", (const void *)my_update);                                 // mov ecx,[eax]; push edx; push eax; call [ecx+0C0h]
+    patch_call(at[SET_VP] + 0x104, 8, "", (const void *)my_rsvp);                                           // mov ecx,[eax]; call [ecx+0B0h]
+    patch_call(at[PS_CB] + 0x4E, 6, "\x51", (const void *)my_pscb);                                         // mov edx,[ecx]; push ecx; call [edx+40h]
+    patch_call(at[PS_SAMP] + 0x44, 6, "\x51", (const void *)my_pssamp);                                     // mov edx,[ecx]; push ecx; call [edx+28h]
+    patch_call(at[SWAPDESC] + 0xB4, 5, "", (const void *)my_create);                                        // mov eax,[ecx]; call [eax+28h]
+    patch_call(at[FULLSCREEN] + 0x79, 6, "\x50", (const void *)my_setfs);                                   // mov ecx,[eax]; push eax; call [ecx+28h]
     patch_call(at[SHADER] + 0x33, 5, "", (const void *)addon_shader_stub);                    // push edi; call [esp+3Ch]
-    call_to(at[FX] + 0x63, my_fx);
+    call_to(at[FX] + 0x63, (const void *)my_fx);
     uint8_t mov[5] = {0xB9};                                                                  // mov eax,[edx]; mov ecx,[eax+2Ch] -> mov ecx, my_cil (its call ecx follows)
     void *cil = (void *)my_cil;
     memcpy(mov + 1, &cil, 4);
     poke(at[LAYOUT] + 0x1F8, mov, 5);
-    g_set_rt = slot_swap(&ct[0x80 / 4], my_set_rt);
-    g_set_ds = slot_swap(&ct[0x7C / 4], my_set_ds);
-    g_get_vp = slot_swap(&ct[0x9C / 4], my_get_vp);
-    g_present = gfx_wrap(GFX_PRESENT, my_present);
-    g_draw = gfx_wrap(GFX_DRAW, my_draw), g_drawi = gfx_wrap(GFX_DRAW_INDEXED, my_drawi);
-    g_drawii = gfx_wrap(GFX_DRAW_INDEXED_INSTANCED, my_drawii), g_drawn = gfx_wrap(GFX_DRAW_INSTANCED, my_drawn);
+    g_set_rt = (uintptr_t(__thiscall *)(uint8_t *, UINT, void **, UINT, void **, void *))slot_swap(&ct[0x80 / 4], (const void *)my_set_rt);
+    g_set_ds = (uint8_t(__thiscall *)(uint8_t *, void *, uint8_t))slot_swap(&ct[0x7C / 4], (const void *)my_set_ds);
+    g_get_vp = (uint8_t(__thiscall *)(uint8_t *, void *))slot_swap(&ct[0x9C / 4], (const void *)my_get_vp);
+    g_present = (uintptr_t(__thiscall *)(uint8_t *, uintptr_t, uintptr_t))gfx_wrap(GFX_PRESENT, (const void *)my_present);
+    g_draw = (void(__thiscall *)(uint8_t *, UINT, UINT))gfx_wrap(GFX_DRAW, (const void *)my_draw), g_drawi = (void(__thiscall *)(uint8_t *, UINT, UINT, INT, UINT))gfx_wrap(GFX_DRAW_INDEXED, (const void *)my_drawi);
+    g_drawii = (void(__thiscall *)(uint8_t *, UINT, UINT, UINT, INT, UINT))gfx_wrap(GFX_DRAW_INDEXED_INSTANCED, (const void *)my_drawii), g_drawn = (void(__thiscall *)(uint8_t *, UINT, UINT, UINT, UINT))gfx_wrap(GFX_DRAW_INSTANCED, (const void *)my_drawn);
     say("upscaling add-on: in the game's renderer (targets, camera, viewports, samplers, shaders, its swap chain); the helper starts with the game's swap chain");
     return 1;
 }
