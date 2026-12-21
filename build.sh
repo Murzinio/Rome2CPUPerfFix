@@ -420,11 +420,13 @@ if want dll; then
     # the DLL as a whole, each run in its own scratch folder. mapped / ini / again: the game DLL mapped, not started (all
     # three builds). late / normal: the Steam game DLL loaded for real from a private copy of the game's DLLs (never the
     # game folder: other mods' DLLs and settings there are not ours to touch), so its own start-up code runs on the patched code.
-    $CC -O2 -Wall -Wextra -Werror -static $TFLAGS -o build/loader_test.exe tests/loader_test.c
+    # Keep the test out of build/: build.bat's build/dinput8.dll would otherwise shadow the scratch DLL in normal mode.
+    mkdir -p build/loader
+    $CC -O2 -Wall -Wextra -Werror -static $TFLAGS -o build/loader/loader_test.exe tests/loader_test.c
     loader() {   # loader <mode> <folder> <game dll>
         mkdir -p "$2"
         cp build/dll/dinput8.dll "$2/dinput8.dll"
-        ./build/loader_test.exe "$1" "$(cygpath -w "$PWD/$2")" "$(cygpath -w "$3")" > "$2/test_$1.log" 2>&1 || { cat "$2/test_$1.log"; echo "FAILED: loader $1 in $2"; exit 1; }
+        ./build/loader/loader_test.exe "$1" "$(cygpath -w "$PWD/$2")" "$(cygpath -w "$3")" > "$2/test_$1.log" 2>&1 || { cat "$2/test_$1.log"; echo "FAILED: loader $1 in $2"; exit 1; }
         tail -1 "$2/test_$1.log"
     }
     rm -rf build/run
@@ -449,7 +451,7 @@ if want dll; then
         # the contract with the released 2.4: the same starts with both; STATUS block, a new rome2fix.ini's settings,
         # version marker and exports must agree
         if [ -f "$OLD" ]; then
-            OBJDUMP="$(cygpath -m "$BIN/llvm-objdump.exe")" python tools/contract.py "$OLD" build/dll/dinput8.dll build/loader_test.exe build/run "$GAME" build/gamecopy
+            OBJDUMP="$(cygpath -m "$BIN/llvm-objdump.exe")" python tools/contract.py "$OLD" build/dll/dinput8.dll build/loader/loader_test.exe build/run "$GAME" build/gamecopy
         else
             echo "NOT RUN: the contract (the released 2.4 DLL is not at $OLD)"
         fi
