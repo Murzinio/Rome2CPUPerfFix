@@ -180,7 +180,7 @@ static void run_scripts(lua_State *T) {
         HANDLE f = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
         if (f == INVALID_HANDLE_VALUE) continue;
         DWORD size = GetFileSize(f, NULL), n = 0;
-        char *text = size < 1 << 20 ? HeapAlloc(GetProcessHeap(), 0, size + 1) : NULL;
+        char *text = size < 1 << 20 ? (char *)HeapAlloc(GetProcessHeap(), 0, size + 1) : NULL;
         if (!text) outf("%s: over 1 MB, not run", shown + 1);
         else if (ReadFile(f, text, size, &n, NULL)) {
             outf("running %s", shown + 1);
@@ -196,7 +196,7 @@ static void run_scripts(lua_State *T) {
 static void look(void) {
     void *seen[ENVS];
     unsigned n = 0, kept = 0;
-    for (uint8_t *node = *x->first; node && node != x->end && n < ENVS; node = *(uint8_t **)(node + 4)) seen[n++] = *(void **)(node + 8);
+    for (uint8_t *node = (uint8_t *)*x->first; node && node != x->end && n < ENVS; node = *(uint8_t **)(node + 4)) seen[n++] = *(void **)(node + 8);
     for (unsigned i = 0; i < x->envs; i++) {
         unsigned j = 0;
         while (j < n && (seen[j] != x->env[i].env || *(lua_State **)seen[j] != x->env[i].T)) j++;
@@ -230,10 +230,10 @@ static void list(void) {
 }
 
 // A line as typed in the console; it runs at the next frame. One caller at a time (the console's thread).
-void script_line(const char *line) {
+extern "C" void script_line(const char *line) {
     if (!x || x->head - x->tail >= LINES) return;
     strncpy(x->line[x->head % LINES], line, LINE - 1);
-    x->head++;
+    x->head = x->head + 1;
 }
 static void command(const char *line) {
     lua_State *T = picked();
@@ -301,11 +301,11 @@ static void frame(void) {
         outf("env %u opened%s", x->env[i].id, has(T, "scripting") ? " (campaign scripting)" : "");
         run_scripts(T);
     }
-    for (; x->tail != x->head; x->tail++) command(x->line[x->tail % LINES]);
+    for (; x->tail != x->head; x->tail = x->tail + 1) command(x->line[x->tail % LINES]);
 }
 
 // 1: on (lua_ext\ is there and the game's Lua is the known one). The loader calls it once the frame hook is in.
-int script_install(void) {
+extern "C" int script_install(void) {
     struct site *const api[] = {&S_lua_gettop, &S_lua_settop, &S_lua_pushvalue, &S_lua_pushstring, &S_lua_getfield, &S_lua_setfield, &S_lua_pushcclosure, &S_lua_pcall,
                                 &S_lua_status, &S_lua_tolstring, &S_luaL_loadbuffer};
     void *at[sizeof api / sizeof *api];
@@ -316,7 +316,7 @@ int script_install(void) {
     if (n < 0 || n >= MAX_PATH - 16 || !GetFileAttributesExW(dir, GetFileExInfoStandard, &a) || !(a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return 0;
     for (unsigned i = 0; i < sizeof api / sizeof *api; i++) known &= (at[i] = site(api[i])) != NULL;
     uint8_t *chain = site(&S_env_remove);
-    if (!known || !chain || !site(&S_env_new) || !site(&S_env_new_link) || !(x = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *x))) {
+    if (!known || !chain || !site(&S_env_new) || !site(&S_env_new_link) || !(x = (decltype(x))HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *x))) {
         say("script extender: lua_ext folder found, but this game build's Lua is not where expected - off");
         return 0;
     }
