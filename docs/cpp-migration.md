@@ -354,6 +354,15 @@ integration results, not phase verification.
 - At `692c454`, all five Steam loader modes passed (mapped, ini, again, late,
   normal). The 2.4 contract checks passed in mapped/ini/normal modes: STATUS
   blocks matched, version marker 25, all five old exports retained, nine total.
+- Steam development validation is complete, but the evidence comes from runs
+  split across clean snapshots rather than a single uninterrupted full run:
+  `aec14df` for 20 programs, `ec34e6b` for the addon, and `692c454` for the cull
+  and final DLL. The same relevant source inputs as the final tree were
+  verified. All 22/22 clean tests passed; all 188 `build.sh` broken invocations
+  were caught (187 unique cases because `strfix` mutation 5 is repeated
+  verbatim); all 24/24 addon mutations were caught. There were 212 executions
+  covering 211 distinct cases. Logs were audited; some intentional broken
+  variants were caught by exceptions rather than assertions.
 - For a current Steam-only run, set `GAME=` to the Steam `empire.retail.dll`
   and `STEAMDIR=` to the Steam game folder. `STEAMDIR` supplies the private
   loader DLL copy and the default `data\data.pack`; `PACK=` overrides the pack.
@@ -364,9 +373,9 @@ integration results, not phase verification.
   casts, constant-initialized fallback wrappers and the helper shim described
   in phase 2.
 - The earlier `bd674ab` loader/contract results below are historical for that
-  snapshot, not results for the 24-port integration. The full 24-port module
-  suite is still in progress. Live campaign/battle and beta/GOG release
-  validation remain pending.
+  snapshot, not results for the 24-port integration. Strict beta/GOG release
+  validation and the live campaign/battle comparison before modernization remain
+  pending.
 
 No phase completion is claimed beyond this evidence.
 

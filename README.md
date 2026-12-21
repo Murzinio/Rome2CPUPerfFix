@@ -9,10 +9,10 @@ startup and that patches the engine in memory. No game files are changed.
 
 | Phase | Status | Completion criteria |
 |---|---|---|
-| 0 · Baseline | 🟧 Blocked (historical Steam-only evidence; three-build deferred to release) | Reproduce the original DLL and record test results |
-| 1 · Build infrastructure | 🟧 Blocked (historical Steam-only evidence; full 24-port runtime suite in progress) | Verify mixed C/C++23 builds and mutation tests |
-| 2 · Pilot | 🟦 In progress (pilot pattern accepted; full combined runtime suite still in progress) | Port `tilescan` 1:1 and catch all five mutations |
-| 3 · Full 1:1 port | 🟦 In progress (24 of 24 ports integrated at `692c454`; Steam loader/contract checks passed; full runtime suite in progress; live-game and beta/GOG checks pending) | Account for all 24 modules and verify behaviour in game |
+| 0 · Baseline | 🟧 Blocked (historical Steam-only evidence; strict three-build validation deferred to release) | Reproduce the original DLL and record test results |
+| 1 · Build infrastructure | 🟧 Blocked (strict three-build validation deferred to release; current Steam development checks are complete) | Verify mixed C/C++23 builds and mutation tests |
+| 2 · Pilot | 🟦 In progress (pilot pattern accepted; strict three-build pilot checks pending) | Port `tilescan` 1:1 and catch all five mutations |
+| 3 · Full 1:1 port | 🟦 In progress (24 of 24 ports integrated and independently reviewed at `692c454`; Steam development validation complete; strict beta/GOG release validation and live campaign/battle comparison pending) | Account for all 24 modules and verify behaviour in game |
 | 4 · Modernization | ⬜ Pending | Apply modern C++ where useful and recheck against the verified port |
 
 ## Downloads
@@ -145,9 +145,15 @@ committed site table without writing anything, runs every test and broken copy o
 and skips the beta / GOG fixture checks and loader modes. The default remains the strict three-build
 run; three-build validation is deferred to release. At `692c454`, the 24-port build passed all five
 Steam loader modes (mapped, ini, again, late, normal) and the 2.4 contract checks in mapped/ini/normal
-modes (STATUS, marker 25, all five old exports retained, nine total). The cull clean test passed with
-12/12 mutations caught. The full module suite is still in progress; live campaign/battle and beta/GOG
-release validation remain pending.
+modes (STATUS, marker 25, all five old exports retained, nine total). Steam development validation is
+complete: all 22/22 clean tests passed, all 188 `build.sh` broken invocations were caught (187 unique
+cases because `strfix` mutation 5 is repeated verbatim), and all 24/24 addon mutations were caught.
+There were 212 executions covering 211 distinct cases. Logs were audited; some intentional broken
+variants were caught by exceptions rather than assertions. The runs were split across clean snapshots
+`aec14df` for 20 programs, `ec34e6b` for the addon, and `692c454` for the cull and final DLL, with the
+same relevant source inputs as the final tree verified; this was not a single uninterrupted full run.
+The cull clean test passed with 12/12 mutations caught. Strict beta/GOG release validation and the live
+campaign/battle comparison before modernization remain pending.
 
 ## License
 
