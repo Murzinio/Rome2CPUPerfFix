@@ -70,18 +70,18 @@ static void fast_block(const struct block *b, uint8_t *o) {
     uint8_t a = b->a, c = b->c, t = b->t, r = b->r, imm = (uint8_t)(8 + b->mode);   // roundss: 9 down, 10 up, 11 truncate; no precision exception
     memset(o, 0x90, b->len);
     if (b->frnd) {   // no push: the displacements are 4 less
-        const uint8_t f[28] = {0xF3, 0x0F, 0x11, 0x44, 0x24, t - 4,              // movss [T],xmm0
-                               0x66, 0x0F, 0x3A, 0x0A, 0x44, 0x24, a - 4, imm,   // roundss xmm0,[A],imm
-                               0xF3, 0x0F, 0x11, 0x44, 0x24, r - 4,              // movss [R],xmm0
-                               0x66, 0x0F, 0x3A, 0x22, 0x44, 0x24, t - 4, 0};    // pinsrd xmm0,[T],0
+        const uint8_t f[28] = {0xF3, 0x0F, 0x11, 0x44, 0x24, (uint8_t)(t - 4),              // movss [T],xmm0
+                               0x66, 0x0F, 0x3A, 0x0A, 0x44, 0x24, (uint8_t)(a - 4), imm,   // roundss xmm0,[A],imm
+                               0xF3, 0x0F, 0x11, 0x44, 0x24, (uint8_t)(r - 4),              // movss [R],xmm0
+                               0x66, 0x0F, 0x3A, 0x22, 0x44, 0x24, (uint8_t)(t - 4), 0};    // pinsrd xmm0,[T],0
         memcpy(o, f, sizeof f);
     } else if (b->mode == 3) {
         const uint8_t f[34] = {0x50, 0xD9, 0x44, 0x24, a,        // push eax; fld dword [A]
                                0x9B, 0xD9, 0x7C, 0x24, c,        // fstcw [C]
                                0xD9, 0x7C, 0x24, t,              // fnstcw [T]
-                               0x80, 0x4C, 0x24, t + 1, 0x0C,    // or byte [T+1],0Ch
-                               0x66, 0x8B, 0x44, 0x24, c + 2,    // mov ax,[C+2]     the half of C the game never set ...
-                               0x66, 0x89, 0x44, 0x24, t + 2,    // mov [T+2],ax     ... is in its copy too
+                               0x80, 0x4C, 0x24, (uint8_t)(t + 1), 0x0C,    // or byte [T+1],0Ch
+                               0x66, 0x8B, 0x44, 0x24, (uint8_t)(c + 2),    // mov ax,[C+2]     the half of C the game never set ...
+                               0x66, 0x89, 0x44, 0x24, (uint8_t)(t + 2),    // mov [T+2],ax     ... is in its copy too
                                0xDB, 0x4C, 0x24, r, 0x58};       // fisttp dword [R]; pop eax
         memcpy(o, f, sizeof f);
     } else {
@@ -135,7 +135,8 @@ static LONG(NTAPI *g_next_thread)(HANDLE process, HANDLE after, ACCESS_MASK acce
 static LONG(NTAPI *g_thread_info)(HANDLE thread, int what, PVOID out, ULONG size, PULONG used);                                  // NtQueryInformationThread
 
 static int state_of(HANDLE h, unsigned *cw, unsigned *mxcsr) {
-    CONTEXT c = {.ContextFlags = CONTEXT_FLOATING_POINT | CONTEXT_EXTENDED_REGISTERS};
+    CONTEXT c = {};
+    c.ContextFlags = CONTEXT_FLOATING_POINT | CONTEXT_EXTENDED_REGISTERS;
     if (SuspendThread(h) == (DWORD)-1) return 0;
     BOOL got = GetThreadContext(h, &c);
     ResumeThread(h);
@@ -157,7 +158,7 @@ static int keeps_bad_state(HANDLE h, unsigned *cw, unsigned *mxcsr) {
     return 1;
 }
 static int in_image(HMODULE m, const void *p) {
-    const IMAGE_NT_HEADERS32 *nt = (const void *)((const uint8_t *)m + ((const IMAGE_DOS_HEADER *)m)->e_lfanew);
+    const IMAGE_NT_HEADERS32 *nt = (const IMAGE_NT_HEADERS32 *)((const uint8_t *)m + ((const IMAGE_DOS_HEADER *)m)->e_lfanew);
     return (uintptr_t)p - (uintptr_t)m < nt->OptionalHeader.SizeOfImage;
 }
 // Only threads started in the game's code or the exe run the game's code as a rule; others keep states of their own
@@ -167,7 +168,7 @@ static int game_thread(HANDLE h) {
     return g_thread_info(h, 9 /* ThreadQuerySetWin32StartAddress */, &start, sizeof start, NULL) == 0 &&
            (in_image((HMODULE)g_game, start) || in_image(GetModuleHandleW(NULL), start));
 }
-void round_watch(void) {   // one look at every other thread (the test calls it too)
+extern "C" void round_watch(void) {   // one look at every other thread (the test calls it too)
     HANDLE h = NULL, next;
     unsigned cw, mxcsr;
     while (!g_bad && g_next_thread(GetCurrentProcess(), h, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, 0, 0, &next) == 0) {
@@ -193,11 +194,11 @@ static DWORD WINAPI watcher(LPVOID unused) {
 // scratch slots dead after it). Safe on code other parts have changed: every byte of a block is compared, so one that
 // something wrote into is not a block any more and stays as it is, and a jump written beside one changes nothing.
 static int scan(void) {
-    const IMAGE_NT_HEADERS32 *nt = (const void *)(g_game + ((const IMAGE_DOS_HEADER *)g_game)->e_lfanew);
+    const IMAGE_NT_HEADERS32 *nt = (const IMAGE_NT_HEADERS32 *)(g_game + ((const IMAGE_DOS_HEADER *)g_game)->e_lfanew);
     const IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
     DWORD stamp = nt->FileHeader.TimeDateStamp;
     if ((stamp != 0x69CE2041 && stamp != 0x6AB978BD && stamp != 0x6A564E92) || memcmp(s->Name, ".text", 6) != 0 || s->Misc.VirtualSize < 38 ||
-        !(g_blocks = HeapAlloc(GetProcessHeap(), 0, MAX_BLOCKS * sizeof *g_blocks)))
+        !(g_blocks = (struct block *)HeapAlloc(GetProcessHeap(), 0, MAX_BLOCKS * sizeof *g_blocks)))
         return say("x87 fix: not the game version whose rounding blocks are known (or no memory) - nothing rewritten"), 0;
     g_text = g_game + s->VirtualAddress, g_text_size = s->Misc.VirtualSize;
     for (const uint8_t *p = g_text, *end = g_text + g_text_size - 38; p <= end && g_n < MAX_BLOCKS; p++) {
@@ -214,7 +215,7 @@ static int scan(void) {
 
 // Must run before the game's code does (as all installs), on a thread in the game's state, and after every part that
 // checks game code holding a block (notes/round.md, section 9).
-int round_install(void) {
+extern "C" int round_install(void) {
     unsigned a, b, c = 0, d;
     unsigned short cw;
     DWORD old;
@@ -224,7 +225,7 @@ int round_install(void) {
     __get_cpuid(1, &a, &b, &c, &d);
     __asm__("fnstcw %0" : "=m"(cw));
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-    g_next_thread = (void *)GetProcAddress(ntdll, "NtGetNextThread"), g_thread_info = (void *)GetProcAddress(ntdll, "NtQueryInformationThread");
+    g_next_thread = (LONG(NTAPI *)(HANDLE, HANDLE, ACCESS_MASK, ULONG, ULONG, HANDLE *))GetProcAddress(ntdll, "NtGetNextThread"), g_thread_info = (LONG(NTAPI *)(HANDLE, int, PVOID, ULONG, PULONG))GetProcAddress(ntdll, "NtQueryInformationThread");
     // fisttp: SSE3. roundss: SSE4.1, this thread in the state it needs, and the two calls the watcher is made of
     int sse3 = c & 1, sse41 = (c >> 19) & 1 && state_ok(cw, _mm_getcsr()) && g_next_thread && g_thread_info;
     for (int i = 0; i < g_n; i++) {
@@ -235,7 +236,8 @@ int round_install(void) {
         ++*(needs_state(k) ? &s : &t);
     }
     text_close(old);
-    if ((g_dep = s)) {   // before the watcher starts: it ends when there is nothing to guard
+    g_dep = s;
+    if (g_dep) {   // before the watcher starts: it ends when there is nothing to guard
         each_frame(check);
         CloseHandle(CreateThread(NULL, 64 << 10, watcher, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL));
     }
