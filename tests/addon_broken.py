@@ -56,7 +56,7 @@ for n in which:
     objdir = "build/addon/obj_%d" % n   # unique per mutation: the whole run builds mutations in parallel
     os.makedirs(objdir, exist_ok=True)
     objs, anycxx, failed = [], False, False
-    for s in ["tests/addon_test.c", copy, one_source("src/gfx.c"), one_source("src/base.c")]:
+    for s in ["tests/addon_test.c", copy, one_source("src/gfx.c"), one_source("src/base.c"), "tests/helper_shim.cpp"]:
         o = os.path.join(objdir, s.replace("/", "_").replace(".", "_") + ".o")
         cmd = ([CXX] + CXXFLAGS if s.endswith(".cpp") else [CC]) + ["-O2", "-w", "-Isrc", "-Ithird_party", "-c", "-o", o, s]
         anycxx = anycxx or s.endswith(".cpp")

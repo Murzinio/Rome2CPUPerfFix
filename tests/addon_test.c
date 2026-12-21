@@ -5,100 +5,13 @@
 // own function tables; shaders through the add-on's stub in the game's shader factory, with the factory's stack as the
 // game has it. Stand-ins, said where they are: the body of the transparent-effects stage (behind the add-on's hook of its
 // call), the DXGI factory and swap chain (fakes that record what they get: nothing real ever goes fullscreen), the panel,
-// the motion pass and ReShade (stubs that record what this file hands them). helper.c is the real one, compiled in below:
+// the motion pass and ReShade (stubs that record what this file hands them). the real helper is linked in from
+// helper_shim.h below (src/helper.cpp since the port; its fgb_* are named real_fgb_* here):
 // its setters and answers run as they are; in the scenario its start, frame steps and answers that need a running helper
 // are simulated (a real helper64.exe is never started: NVIDIA's Streamline may go online). The start-failed case runs the
 // real fgb_start on WARP (not NVIDIA, no AMD files: it refuses before any process).
 // usage: addon_test <empire.retail.dll>            (runs the settings cases as child processes: addon_test <dll> case <n>)
-#define fgb_start real_fgb_start
-#define fgb_stop real_fgb_stop
-#define fgb_release_gpu real_fgb_release_gpu
-#define fgb_active real_fgb_active
-#define fgb_can_restart real_fgb_can_restart
-#define fgb_restart real_fgb_restart
-#define fgb_fences_lost real_fgb_fences_lost
-#define fgb_set_tech real_fgb_set_tech
-#define fgb_set_sr real_fgb_set_sr
-#define fgb_set_fg real_fgb_set_fg
-#define fgb_set_preset real_fgb_set_preset
-#define fgb_set_sharpness real_fgb_set_sharpness
-#define fgb_set_vsync real_fgb_set_vsync
-#define fgb_set_frame_limit real_fgb_set_frame_limit
-#define fgb_set_motion real_fgb_set_motion
-#define fgb_fg_max real_fgb_fg_max
-#define fgb_sr_backend real_fgb_sr_backend
-#define fgb_fg_backend real_fgb_fg_backend
-#define fgb_frames real_fgb_frames
-#define fgb_shown real_fgb_shown
-#define fgb_render_w real_fgb_render_w
-#define fgb_render_h real_fgb_render_h
-#define fgb_helper_has_presets real_fgb_helper_has_presets
-#define fgb_helper_has_vsync real_fgb_helper_has_vsync
-#define fgb_driver_vsync real_fgb_driver_vsync
-#define fgb_depth_failed real_fgb_depth_failed
-#define fgb_gpu_caps real_fgb_gpu_caps
-#define fgb_gpu_name real_fgb_gpu_name
-#define fgb_d3d12_ok real_fgb_d3d12_ok
-#define fgb_jitter real_fgb_jitter
-#define fgb_react_begin real_fgb_react_begin
-#define fgb_react_end real_fgb_react_end
-#define fgb_make_vectors real_fgb_make_vectors
-#define fgb_mv_texture real_fgb_mv_texture
-#define fgb_fill_begin real_fgb_fill_begin
-#define fgb_fill_end real_fgb_fill_end
-#define fgb_hudless real_fgb_hudless
-#define fgb_hud_post real_fgb_hud_post
-#define fgb_present real_fgb_present
-#define fgb_fallback_frame real_fgb_fallback_frame
-#define fgb_fallback_present real_fgb_fallback_present
-#define fgb_fallback_sc real_fgb_fallback_sc
-#define fgb_fallback_window real_fgb_fallback_window
-#define fgb_fallback_close real_fgb_fallback_close
-#include "../src/helper.c"   // the real helper.c, its fgb_* named real_fgb_* here
-#undef fgb_start
-#undef fgb_stop
-#undef fgb_release_gpu
-#undef fgb_active
-#undef fgb_can_restart
-#undef fgb_restart
-#undef fgb_fences_lost
-#undef fgb_set_tech
-#undef fgb_set_sr
-#undef fgb_set_fg
-#undef fgb_set_preset
-#undef fgb_set_sharpness
-#undef fgb_set_vsync
-#undef fgb_set_frame_limit
-#undef fgb_set_motion
-#undef fgb_fg_max
-#undef fgb_sr_backend
-#undef fgb_fg_backend
-#undef fgb_frames
-#undef fgb_shown
-#undef fgb_render_w
-#undef fgb_render_h
-#undef fgb_helper_has_presets
-#undef fgb_helper_has_vsync
-#undef fgb_driver_vsync
-#undef fgb_depth_failed
-#undef fgb_gpu_caps
-#undef fgb_gpu_name
-#undef fgb_d3d12_ok
-#undef fgb_jitter
-#undef fgb_react_begin
-#undef fgb_react_end
-#undef fgb_make_vectors
-#undef fgb_mv_texture
-#undef fgb_fill_begin
-#undef fgb_fill_end
-#undef fgb_hudless
-#undef fgb_hud_post
-#undef fgb_present
-#undef fgb_fallback_frame
-#undef fgb_fallback_present
-#undef fgb_fallback_sc
-#undef fgb_fallback_window
-#undef fgb_fallback_close
+#include "helper_shim.h"   // the real helper (src/helper.cpp since the port), its fgb_* named real_fgb_* here
 #include "t.h"
 #include "../src/gfx.h"
 #include "../src/panel.h"
@@ -690,7 +603,7 @@ static int run_case(int n) {   // in the child: install with this case's folder,
         present();
         CHECK(sc && sc->presents == before + 1 && sc->sync == 1 && G.present == 0, "after a failed start the game presents itself (%u, sync %u), the helper got %d",
               sc ? sc->presents - before : 0, sc ? sc->sync : 9, G.present);
-        CHECK(real_fgb_active() == 0 && !g_helper, "the real helper.c is running after a failed start");
+        CHECK(real_fgb_active() == 0 && !fgb_test_helper_handle(), "the real helper.c is running after a failed start");
     } else {
         CHECK(gfx_install() == 1, "gfx_install");
         int r = addon_install();

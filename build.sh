@@ -385,7 +385,7 @@ broken motion 9 src/motion.c 's|    if (!kind \|\| !layout \|\| !e \|\| n > ELEM
 broken motion 10 src/motion.c 's|        if (of != dev) REL(L->game);|        ;|' -ld3d11 -ldxgi -ldxguid                                # the old device kept alive
 broken motion 11 src/motion.c 's/ || m_passed || c != m_ctx/ || c != m_ctx/' -ld3d11 -ldxgi -ldxguid                                     # draws after the pass taken
 
-t addon src/addon.c src/gfx.c -ld3d11 -ldxgi -ldxguid
+t addon src/addon.c src/gfx.c tests/helper_shim.cpp -ld3d11 -ldxgi -ldxguid   # the shim: the real helper (C++) under its real_fgb_* names
 if want addon && [ "$QUICK" != 1 ]; then CC="$(cygpath -m "$CC")" CXX="$(cygpath -m "$CXX")" GAME="$GAME" python tests/addon_broken.py > build/addon_broken.log || { tail -5 build/addon_broken.log; echo "NOT CAUGHT: addon (build/addon_broken.log)"; exit 1; }; fi
 
 # ---- the DLL: every part in src/, linked with no C runtime. The C functions come from Windows' own ntdll.dll

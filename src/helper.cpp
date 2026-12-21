@@ -13,6 +13,9 @@
 // the helper's fences through a D3D12 device of its own on the game's adapter (a DXGI object): it never touches D3D11.
 // D3D state: every pass reads what it changes from D3D and puts it back, so D3D's state, and the game's context object's
 // copies of it (its setters skip D3D when their copy says the object is bound), are as the pass found them.
+// C++ port: every COM call keeps the C spelling (the COBJMACROS wrappers of addon.h and the two lpVtbl reads); in the
+// headers' C++ interface forms those members do not exist, so this file compiles against the C interface declarations.
+#define CINTERFACE
 #include "addon.h"
 #include "base.h"
 #include <d3d11_4.h>
@@ -56,7 +59,8 @@ static struct consts {
     UINT mask_w, mask_h; float scale, cap, floor_, pad[3];
     float k[4];
     float w, h, jx, jy;
-} g_k = {.tol = 0.03f, .scale = 1, .cap = 0.9f};
+} g_k = {.reproj = {0}, .fill_w = 0, .fill_h = 0, .tol = 0.03f, .unitk = 0, .mask_w = 0, .mask_h = 0,
+         .scale = 1, .cap = 0.9f, .floor_ = 0, .pad = {0}, .k = {0}, .w = 0, .h = 0, .jx = 0, .jy = 0};
 _Static_assert(sizeof(struct consts) == 144, "the shaders' constants (tools/helper_gen.c)");
 
 static HANDLE g_map, g_wake[2], g_helper, g_job, g_watch;   // wake: the helper's SR thread, wake2: its present thread
@@ -99,7 +103,7 @@ static int make_fences(uint32_t f) {
     for (int i = 0; i < 3; i++) {
         REL(g_fence[i]);
         if (g_handle[i]) CloseHandle(g_handle[i]), g_handle[i] = NULL;
-        ok = ok && SUCCEEDED(ID3D11Device5_CreateFence(g_d5, i ? f : 2ull * f, D3D11_FENCE_FLAG_SHARED, &IID_ID3D11Fence, (void **)&g_fence[i])) &&
+        ok = ok && SUCCEEDED(ID3D11Device5_CreateFence(g_d5, i ? f : 2ull * f, D3D11_FENCE_FLAG_SHARED, IID_ID3D11Fence, (void **)&g_fence[i])) &&
              SUCCEEDED(ID3D11Fence_CreateSharedHandle(g_fence[i], NULL, GENERIC_ALL, name(k_name[i]), &g_handle[i]));
     }
     return ok;
@@ -109,7 +113,7 @@ static int shared_tex(int i, DXGI_FORMAT f, UINT bind) {
     D3D11_TEXTURE2D_DESC d = {g_w, g_h, 1, 1, f, {1, 0}, D3D11_USAGE_DEFAULT, bind, 0, D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE};
     IDXGIResource1 *r = NULL;
     int ok = SUCCEEDED(ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &g_tex[i])) &&
-             SUCCEEDED(ID3D11Texture2D_QueryInterface(g_tex[i], &IID_IDXGIResource1, (void **)&r)) &&
+             SUCCEEDED(ID3D11Texture2D_QueryInterface(g_tex[i], IID_IDXGIResource1, (void **)&r)) &&
              SUCCEEDED(IDXGIResource1_CreateSharedHandle(r, NULL, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, name(k_name[3 + i]), &g_handle[3 + i]));
     REL(r);
     return ok;
@@ -139,10 +143,10 @@ static void release_gpu_waits(void) {
     PFN_D3D12_CREATE_DEVICE create = m ? (PFN_D3D12_CREATE_DEVICE)(void *)GetProcAddress(m, "D3D12CreateDevice") : NULL;
     ID3D12Device *d = NULL;
     int n = 0;
-    if (create && g_adapter && SUCCEEDED(create((IUnknown *)g_adapter, D3D_FEATURE_LEVEL_11_0, &IID_ID3D12Device, (void **)&d)))
+    if (create && g_adapter && SUCCEEDED(create((IUnknown *)g_adapter, D3D_FEATURE_LEVEL_11_0, IID_ID3D12Device, (void **)&d)))
         for (int i = 1; i < 3; i++) {
             ID3D12Fence *f = NULL;
-            if (g_handle[i] && SUCCEEDED(ID3D12Device_OpenSharedHandle(d, g_handle[i], &IID_ID3D12Fence, (void **)&f)))
+            if (g_handle[i] && SUCCEEDED(ID3D12Device_OpenSharedHandle(d, g_handle[i], IID_ID3D12Fence, (void **)&f)))
                 n += SUCCEEDED(ID3D12Fence_Signal(f, 1ull << 62));
             REL(f);
         }
@@ -156,8 +160,9 @@ static void log_stack(const char *what) {
     uint32_t stk[2048], eip = 0, n = 0;
     HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, g_tid);
     if (t && SuspendThread(t) != (DWORD)-1) {
-        CONTEXT c = {.ContextFlags = CONTEXT_CONTROL};
+        CONTEXT c = {};
         MEMORY_BASIC_INFORMATION mb;
+        c.ContextFlags = CONTEXT_CONTROL;
         if (GetThreadContext(t, &c) && VirtualQuery((void *)(uintptr_t)c.Esp, &mb, sizeof mb) && mb.State == MEM_COMMIT) {
             n = ((uint32_t)(uintptr_t)mb.BaseAddress + (uint32_t)mb.RegionSize - c.Esp) / 4;
             if (n > 2048) n = 2048;
@@ -221,9 +226,10 @@ static void end_helper(DWORD wait_ms) {
 // helper64.exe bridge <pid> "<streamline dir>" "<log dir>" [append]; in a job that ends it with the game; up to 30 s by the
 // clock to be ready (an RTX 2060 laptop needed 11-13 s; Sleep(1) lasts 15.6 ms, so sleeps are not counted)
 static int launch(void) {
-    STARTUPINFOW si = {.cb = sizeof si};
+    STARTUPINFOW si = {};
     PROCESS_INFORMATION pi;
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {0};
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {};
+    si.cb = sizeof si;
     li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if ((g_job = CreateJobObjectW(NULL, NULL))) SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &li, sizeof li);
     if (!CreateProcessW(NULL, g_cmd, NULL, NULL, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
@@ -290,11 +296,11 @@ static const char *const k_be[3] = {"none", "NVIDIA DLSS", "AMD FSR"};
 int fgb_start(ID3D11Device *dev, ID3D11DeviceContext *ctx, HWND hwnd, UINT w, UINT h, DXGI_FORMAT fmt, const wchar_t *exe,
               const wchar_t *sl_dir, const wchar_t *log_dir, unsigned fg) {
     if (g_sh) return fgb_active();
-    g_hwnd = hwnd, g_w = w, g_h = h, g_tid = GetCurrentThreadId();
+    g_hwnd = hwnd, g_w = w, g_h = h; g_tid = GetCurrentThreadId();
     // the GPU first: on one that is not NVIDIA's (or a laptop's integrated GPU) nothing is made without AMD's files
     IDXGIDevice *xd = NULL;
     DXGI_ADAPTER_DESC ad;
-    HRESULT hr = dev ? ID3D11Device_QueryInterface(dev, &IID_IDXGIDevice, (void **)&xd) : E_POINTER;
+    HRESULT hr = dev ? ID3D11Device_QueryInterface(dev, IID_IDXGIDevice, (void **)&xd) : E_POINTER;
     if (SUCCEEDED(hr)) hr = IDXGIDevice_GetAdapter(xd, &g_adapter);
     REL(xd);
     if (SUCCEEDED(hr)) hr = IDXGIAdapter_GetDesc(g_adapter, &ad);
@@ -311,8 +317,8 @@ int fgb_start(ID3D11Device *dev, ID3D11DeviceContext *ctx, HWND hwnd, UINT w, UI
     // renderer's context field is still empty when the game makes its swap chain)
     ID3D11DeviceContext *ic = NULL;
     if (!ctx) ID3D11Device_GetImmediateContext(dev, &ic), ctx = ic;
-    hr = ID3D11Device_QueryInterface(dev, &IID_ID3D11Device5, (void **)&g_d5);
-    if (SUCCEEDED(hr)) hr = ctx ? ID3D11DeviceContext_QueryInterface(ctx, &IID_ID3D11DeviceContext4, (void **)&g_c4) : E_POINTER;
+    hr = ID3D11Device_QueryInterface(dev, IID_ID3D11Device5, (void **)&g_d5);
+    if (SUCCEEDED(hr)) hr = ctx ? ID3D11DeviceContext_QueryInterface(ctx, IID_ID3D11DeviceContext4, (void **)&g_c4) : E_POINTER;
     REL(ic);
     if (FAILED(hr)) return say("frame bridge: no D3D11.4 device - off"), drop(), 0;
     g_dev = (ID3D11Device *)g_d5, g_ctx = (ID3D11DeviceContext *)g_c4;
@@ -327,7 +333,7 @@ int fgb_start(ID3D11Device *dev, ID3D11DeviceContext *ctx, HWND hwnd, UINT w, UI
     taken |= GetLastError() == ERROR_ALREADY_EXISTS;
     g_lat = CreateEventW(NULL, FALSE, FALSE, NULL);   // none: the cap is left out (as the old code)
     if (taken) return say("frame bridge: a shared object with the bridge's name already exists - off"), drop(), 0;
-    if (!g_map || !g_wake[0] || !g_wake[1] || !(g_sh = MapViewOfFile(g_map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(FgbShared))))
+    if (!g_map || !g_wake[0] || !g_wake[1] || !(g_sh = (FgbShared *)MapViewOfFile(g_map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(FgbShared))))
         return say("frame bridge: the shared block was not made (%lu) - off", GetLastError()), drop(), 0;
 
     UINT ro = D3D11_BIND_SHADER_RESOURCE, rwb = ro | D3D11_BIND_UNORDERED_ACCESS;
@@ -338,7 +344,7 @@ int fgb_start(ID3D11Device *dev, ID3D11DeviceContext *ctx, HWND hwnd, UINT w, UI
         return say("frame bridge: shared fence / textures not created - off"), drop(), 0;
     static const unsigned char *const bc[CS] = {hb_mv, hb_sharp, hb_fill, hb_react};
     static const SIZE_T bn[CS] = {sizeof hb_mv, sizeof hb_sharp, sizeof hb_fill, sizeof hb_react};
-    D3D11_DEPTH_STENCIL_DESC dd = {TRUE, D3D11_DEPTH_WRITE_MASK_ALL, D3D11_COMPARISON_ALWAYS, FALSE, 0, 0, {0}, {0}};
+    D3D11_DEPTH_STENCIL_DESC dd = {TRUE, D3D11_DEPTH_WRITE_MASK_ALL, D3D11_COMPARISON_ALWAYS, FALSE, 0, 0, {}, {}};
     D3D11_RASTERIZER_DESC rd = {D3D11_FILL_SOLID, D3D11_CULL_NONE, FALSE, 0, 0, 0, TRUE, FALSE, FALSE, FALSE};
     D3D11_BUFFER_DESC cd = {sizeof g_k, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
     int ok = 1;
@@ -351,14 +357,14 @@ int fgb_start(ID3D11Device *dev, ID3D11DeviceContext *ctx, HWND hwnd, UINT w, UI
         FAILED(ID3D11Device_CreateDepthStencilState(g_dev, &dd, &g_up_ds)) || FAILED(ID3D11Device_CreateRasterizerState(g_dev, &rd, &g_up_rs)) ||
         FAILED(ID3D11Device_CreateBuffer(g_dev, &cd, NULL, &g_cb)))
         return say("frame bridge: compute shader not built - off"), drop(), 0;
-    static const float zero[4];
+    static const float zero[4] = {};
     ID3D11DeviceContext_ClearUnorderedAccessViewFloat(g_ctx, g_uav[T_REACT], zero);
 
     memset(g_sh, 0, sizeof *g_sh);
     g_sh->width = w, g_sh->height = h, g_sh->format = fmt, g_sh->hwnd = (uint32_t)(uintptr_t)hwnd;
     g_sh->luid_lo = ad.AdapterLuid.LowPart, g_sh->luid_hi = ad.AdapterLuid.HighPart;
     g_sh->fg_frames = fg;
-    g_sh->render_w = rw(), g_sh->render_h = rh(), g_sh->sr_on = g_sr, g_sh->sr_preset = g_preset, g_sh->vsync_off = g_vsync_off;
+    g_sh->render_w = rw(); g_sh->render_h = rh(); g_sh->sr_on = g_sr; g_sh->sr_preset = g_preset; g_sh->vsync_off = g_vsync_off;
     g_sh->frame_limit_us = g_limit, g_sh->tech = g_tech;
     STORE(proto, FGB_PROTO);   // last: the helper reads the block once it sees the protocol
 
@@ -389,7 +395,7 @@ void fgb_release_gpu(void) { fgb_stop(), fgb_fallback_close(); }
 void fgb_set_tech(unsigned tech) { g_tech = tech; }   // given to the next start or restart (the helper reads it once)
 void fgb_set_sr(int on, UINT render_w, UINT render_h) {
     g_sr = on && render_w && render_h, g_ask_w = render_w, g_ask_h = render_h;
-    if (g_sh) g_sh->render_w = rw(), g_sh->render_h = rh(), g_sh->sr_on = g_sr;
+    if (g_sh) { g_sh->render_w = rw(); g_sh->render_h = rh(); g_sh->sr_on = g_sr; }
 }
 void fgb_set_fg(unsigned n) { if (g_sh) g_sh->fg_frames = n > g_sh->fg_max ? g_sh->fg_max : n; }
 void fgb_set_preset(unsigned preset) { g_preset = preset; if (g_sh) g_sh->sr_preset = preset; }
@@ -428,8 +434,8 @@ int fgb_d3d12_ok(ID3D11Device *dev) {
     IDXGIDevice *xd = NULL;
     IDXGIAdapter *ad = NULL;
     if (!create || !dev) return 0;
-    HRESULT hr = SUCCEEDED(ID3D11Device_QueryInterface(dev, &IID_IDXGIDevice, (void **)&xd)) && SUCCEEDED(IDXGIDevice_GetAdapter(xd, &ad))
-                     ? create((IUnknown *)ad, D3D_FEATURE_LEVEL_12_0, &IID_ID3D12Device, NULL) : S_OK;
+    HRESULT hr = SUCCEEDED(ID3D11Device_QueryInterface(dev, IID_IDXGIDevice, (void **)&xd)) && SUCCEEDED(IDXGIDevice_GetAdapter(xd, &ad))
+                     ? create((IUnknown *)ad, D3D_FEATURE_LEVEL_12_0, IID_ID3D12Device, NULL) : S_OK;
     REL(ad), REL(xd);
     return SUCCEEDED(hr);
 }
@@ -461,7 +467,7 @@ static void wait_previous(void) {
 static void dispatch(int cs, ID3D11ShaderResourceView *a, ID3D11ShaderResourceView *b, ID3D11UnorderedAccessView *u0, ID3D11UnorderedAccessView *u1,
                      ID3D11UnorderedAccessView *u2, UINT w, UINT h) {
     static const UINT keep[3] = {~0u, ~0u, ~0u};   // the game's append / consume counters stay
-    static ID3D11ShaderResourceView *const none[2];
+    static ID3D11ShaderResourceView *const none[2] = {};
     ID3D11DeviceContext *c = g_ctx;
     ID3D11ComputeShader *ocs;
     ID3D11ShaderResourceView *osrv[2], *srv[2] = {a, b};
@@ -569,7 +575,7 @@ int fgb_make_vectors(ID3D11Resource *depth, const float vp[16]) {
     wait_previous();
     if (memcmp(&dd, &g_dfail, sizeof dd) && memcmp(&dd, &g_ddesc, sizeof dd)) {   // the copy, read as R24 (MSAA or another format: AL 135; a failure is logged once)
         D3D11_TEXTURE2D_DESC own = dd;
-        D3D11_SHADER_RESOURCE_VIEW_DESC sd = {DXGI_FORMAT_R24_UNORM_X8_TYPELESS, D3D11_SRV_DIMENSION_TEXTURE2D, .Texture2D = {0, 1}};
+        D3D11_SHADER_RESOURCE_VIEW_DESC sd = {.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, .Texture2D = {0, 1}};
         own.Usage = D3D11_USAGE_DEFAULT, own.CPUAccessFlags = 0, own.MiscFlags = 0;
         REL(g_own_srv[O_DEPTH]), REL(g_own[O_DEPTH]);
         memset(&g_ddesc, 0, sizeof g_ddesc);
@@ -598,7 +604,7 @@ int fgb_make_vectors(ID3D11Resource *depth, const float vp[16]) {
         dispatch(C_MV, g_own_srv[O_DEPTH], NULL, g_uav[T_DEPTH], g_uav[T_MVEC], NULL, rw(), rh());
         if (g_motion && g_motion(depth, jx, jy)) fgb_fill_end(rw(), rh());
     } else {
-        static const float zero[4];
+        static const float zero[4] = {};
         ID3D11DeviceContext_ClearUnorderedAccessViewFloat(g_ctx, g_uav[T_MVEC], zero);
     }
     memcpy((void *)g_sh->vp, vp, 64);
@@ -690,7 +696,7 @@ static void edge_fill(ID3D11Resource *dst, ID3D11Resource *src, UINT w, UINT h, 
 
 void fgb_hudless(ID3D11Resource *bb, ID3D11Resource *depth, const float vp[16]) {
     if (!fgb_active()) return;
-    static const float zero[4];
+    static const float zero[4] = {};
     wait_previous();
     if (g_react_frame != g_n) ID3D11DeviceContext_ClearUnorderedAccessViewFloat(g_ctx, g_uav[T_REACT], zero);   // no mask this frame
     UINT w = rw(), h = rh();
@@ -703,7 +709,7 @@ void fgb_hudless(ID3D11Resource *bb, ID3D11Resource *depth, const float vp[16]) 
     g_hud_done = 1;
     if (!g_sr) return;
     // the SR round trip: inputs ready (fence 2n+1) -> the helper's output n % 2 (fsr n+1) -> into the back buffer, then the UI
-    g_sh->jitter_x = jx, g_sh->jitter_y = jy;
+    g_sh->jitter_x = jx; g_sh->jitter_y = jy;
     ID3D11DeviceContext4_Signal(g_c4, g_fence[0], 2ull * g_n + 1);
     ID3D11DeviceContext_Flush(g_ctx);
     STORE(sr_frames, g_n + 1);
@@ -782,8 +788,8 @@ void fgb_present(ID3D11Resource *bb) {
 // ---- restart (the F11 switch, AL 165-167) and lost fences (AL 166, 173)
 static LRESULT CALLBACK child_proc(HWND h, UINT m, WPARAM w, LPARAM l) { return m == WM_NCHITTEST ? HTTRANSPARENT : DefWindowProcW(h, m, w, l); }
 static HWND child(const wchar_t *cls) {   // over the game window's client area; the mouse goes through to the game
-    WNDCLASSW wc = {0};
-    RECT rc = {0};
+    WNDCLASSW wc = {};
+    RECT rc = {};
     wc.lpfnWndProc = child_proc, wc.hInstance = GetModuleHandleW(NULL), wc.lpszClassName = cls;
     RegisterClassW(&wc);
     GetClientRect(g_hwnd, &rc);
@@ -814,7 +820,7 @@ int fgb_restart(unsigned tech) {
     if (g_switch) DestroyWindow(g_switch);
     if (!(g_switch = child(L"fgb_switch"))) return say("frame bridge: switch window not made (%lu)", GetLastError()), restart_off();
     g_sh->hwnd = (uint32_t)(uintptr_t)g_switch;
-    g_sh->helper_ok = g_sh->error = g_sh->helper_caps = g_sh->fg_max = g_sh->driver_vsync = g_sh->sr_backend = g_sh->fg_backend = 0;
+    g_sh->fg_backend = 0; g_sh->sr_backend = 0; g_sh->driver_vsync = 0; g_sh->fg_max = 0; g_sh->helper_caps = 0; g_sh->error = 0; g_sh->helper_ok = 0;
     g_sh->tech = g_tech = tech;
     if (!make_fences(f)) return say("frame bridge: switch fences not made - off"), restart_off();
     g_sh->done = f;
@@ -876,7 +882,7 @@ static void *dxgi_own(void *object, unsigned slot, int *direct) {
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)entry, (HMODULE *)&m) ||
         !GetModuleFileNameW((HMODULE)m, path, MAX_PATH))
         return NULL;
-    const IMAGE_NT_HEADERS32 *nt = (const void *)(m + ((const IMAGE_DOS_HEADER *)m)->e_lfanew);
+    const IMAGE_NT_HEADERS32 *nt = (const IMAGE_NT_HEADERS32 *)(m + ((const IMAGE_DOS_HEADER *)m)->e_lfanew);
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) return NULL;
     if (file_read(f, nt, (uint32_t)(entry - m), &v, 4) && file_read(f, nt, (uint32_t)((uint8_t *)&nt->OptionalHeader.ImageBase - m), &base, 4) &&
@@ -887,7 +893,7 @@ static void *dxgi_own(void *object, unsigned slot, int *direct) {
         else {
             int i = 0;
             while (i < 4 && s_fn[i] && s_fn[i] != fn) i++;
-            if (i < 4 && !s_fn[i] && (s_past[i] = stub(k_hot, 10))) jump(s_past[i] + 5, fn + 5, 5), s_fn[i] = fn;
+            if (i < 4 && !s_fn[i] && (s_past[i] = (uint8_t *)stub(k_hot, 10))) jump(s_past[i] + 5, fn + 5, 5), s_fn[i] = fn;
             fn = i < 4 && s_fn[i] == fn ? s_past[i] : NULL;
         }
     }
@@ -903,9 +909,9 @@ static IDXGISwapChain *fb_create(const D3D11_TEXTURE2D_DESC *s) {
     IDXGISwapChain *sc = NULL;
     create_fn create = NULL;
     int direct;
-    HRESULT hr = ID3D11Device_QueryInterface(g_fb_dev, &IID_IDXGIDevice, (void **)&xd);
+    HRESULT hr = ID3D11Device_QueryInterface(g_fb_dev, IID_IDXGIDevice, (void **)&xd);
     if (SUCCEEDED(hr)) hr = IDXGIDevice_GetAdapter(xd, &ad);
-    if (SUCCEEDED(hr)) hr = IDXGIAdapter_GetParent(ad, &IID_IDXGIFactory, (void **)&f);
+    if (SUCCEEDED(hr)) hr = IDXGIAdapter_GetParent(ad, IID_IDXGIFactory, (void **)&f);
     if (SUCCEEDED(hr) && !(create = (create_fn)dxgi_own(f, 10, &direct))) {   // CreateSwapChain is slot 10
         say("frame bridge: DXGI's CreateSwapChain starts with a jump the mod cannot go past - it calls the hooked function");
         create = f->lpVtbl->CreateSwapChain;
@@ -915,7 +921,7 @@ static IDXGISwapChain *fb_create(const D3D11_TEXTURE2D_DESC *s) {
         // flip model (the window's other swap chain, the helper's, was flip too); its buffers take no _SRGB format
         DXGI_FORMAT ff = s->Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? DXGI_FORMAT_R8G8B8A8_UNORM
                        : s->Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ? DXGI_FORMAT_B8G8R8A8_UNORM : s->Format;
-        DXGI_SWAP_CHAIN_DESC d = {{s->Width, s->Height, {0, 1}, ff, 0, 0}, {1, 0}, DXGI_USAGE_RENDER_TARGET_OUTPUT, 2, g_fb_wnd, TRUE, DXGI_SWAP_EFFECT_FLIP_DISCARD, 0};
+        DXGI_SWAP_CHAIN_DESC d = {{s->Width, s->Height, {0, 1}, ff, DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED, DXGI_MODE_SCALING_UNSPECIFIED}, {1, 0}, DXGI_USAGE_RENDER_TARGET_OUTPUT, 2, g_fb_wnd, TRUE, DXGI_SWAP_EFFECT_FLIP_DISCARD, 0};
         GetClientRect(g_hwnd, &g_fb_rc);
         if (FAILED(hr = create(f, (IUnknown *)g_fb_dev, &d, &sc))) {   // a format flip model does not take: blit
             d.BufferDesc.Format = s->Format, d.BufferCount = 1, d.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
@@ -937,13 +943,13 @@ IDXGISwapChain *fgb_fallback_frame(ID3D11Resource *src) {
     ID3D11Resource *bb = NULL;
     ID3D11Texture2D_GetDesc((ID3D11Texture2D *)src, &s);
     ID3D11Resource_GetDevice(src, &dev);
-    if (s.SampleDesc.Count != 1 || !dev) return REL(dev), NULL;
+    if (s.SampleDesc.Count != 1 || !dev) return REL(dev), (IDXGISwapChain *)NULL;
     if (g_fb_sc && (s.Width != g_fb_src.Width || s.Height != g_fb_src.Height || s.Format != g_fb_src.Format || dev != g_fb_dev)) {
         if (dev != g_fb_dev) say("frame bridge: the game's frames come from another D3D11 device now - the mod's swapchain follows");
         fgb_fallback_close();
     }
     if (!g_fb_sc) {
-        if (g_fb_tries++ % 120) return REL(dev), NULL;   // after a failure: again 120 frames later
+        if (g_fb_tries++ % 120) return REL(dev), (IDXGISwapChain *)NULL;   // after a failure: again 120 frames later
         REL(g_fb_ctx), REL(g_fb_dev);
         g_fb_dev = dev, dev = NULL;   // the reference GetDevice gave
         ID3D11Device_GetImmediateContext(g_fb_dev, &g_fb_ctx);
@@ -955,7 +961,7 @@ IDXGISwapChain *fgb_fallback_frame(ID3D11Resource *src) {
     RECT rc;
     GetClientRect(g_hwnd, &rc);
     if (rc.right != g_fb_rc.right || rc.bottom != g_fb_rc.bottom) g_fb_rc = rc, MoveWindow(g_fb_wnd, 0, 0, rc.right, rc.bottom, FALSE);   // the game resized its window
-    if (FAILED(IDXGISwapChain_GetBuffer(g_fb_sc, 0, &IID_ID3D11Resource, (void **)&bb))) return NULL;
+    if (FAILED(IDXGISwapChain_GetBuffer(g_fb_sc, 0, IID_ID3D11Resource, (void **)&bb))) return NULL;
     ID3D11DeviceContext_CopyResource(g_fb_ctx, bb, src);
     REL(bb);
     return g_fb_sc;
@@ -968,8 +974,8 @@ HRESULT fgb_fallback_present(UINT sync) {
         int direct;
         void *own = dxgi_own(g_fb_sc, 8, &direct);   // Present is slot 8
         if (!own) say("frame bridge: DXGI's Present starts with a jump the mod cannot go past - it calls the hooked function");
-        g_fb_present = own ? own : (void *)g_fb_sc->lpVtbl->Present;
-        g_fb_watch = own && direct ? own : NULL;
+        g_fb_present = (HRESULT(STDMETHODCALLTYPE *)(IDXGISwapChain *, UINT, UINT))(own ? own : (void *)g_fb_sc->lpVtbl->Present);
+        g_fb_watch = own && direct ? (uint8_t *)own : NULL;
     }
     return g_fb_present(g_fb_sc, sync, 0);
 }
@@ -978,9 +984,10 @@ HRESULT fgb_fallback_present(UINT sync) {
 /* test-only seam: seed the cached Present callback and the watched bytes so the
  * g_fb_watch re-detection path (helper mutation 15: the watch check removed) can
  * be driven deterministically without writing to real DXGI and without assuming
- * any overlay. The watch bytes are copied into static storage. */
-void fgb_test_fallback_seed(HRESULT(STDMETHODCALLTYPE *present)(IDXGISwapChain *, UINT, UINT),
-                            const uint8_t *watch, unsigned n) {
+ * any overlay. The watch bytes are copied into static storage. C linkage: the
+ * test (tests/helper_test.c) is C. */
+extern "C" void fgb_test_fallback_seed(HRESULT(STDMETHODCALLTYPE *present)(IDXGISwapChain *, UINT, UINT),
+                                       const uint8_t *watch, unsigned n) {
     g_fb_present = present;
     if (watch && n == 5) {
         static uint8_t s_watch[5];
@@ -990,4 +997,10 @@ void fgb_test_fallback_seed(HRESULT(STDMETHODCALLTYPE *present)(IDXGISwapChain *
         g_fb_watch = (uint8_t *)watch;
     }
 }
+#endif
+
+#ifdef FGB_TEST_EXPOSE
+/* test-only seam for the addon test's shim (tests/helper_shim.cpp defines FGB_TEST_EXPOSE): the helper's process
+ * handle, NULL once it is gone or was never started. The C test cannot read the static through the shim. */
+extern "C" void *fgb_test_helper_handle(void) { return g_helper; }
 #endif
