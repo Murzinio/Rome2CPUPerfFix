@@ -44,7 +44,7 @@ static struct kp *room(unsigned n) {
         DWORD err = GetLastError();   // the game's sort leaves it alone
         unsigned want = n + n / 2;
         if (t_copy) HeapFree(GetProcessHeap(), 0, t_copy);
-        t_copy = n < 1u << 26 ? HeapAlloc(GetProcessHeap(), 0, (want * 2 + 1) * sizeof *t_copy) : NULL;
+        t_copy = n < 1u << 26 ? (struct kp *)HeapAlloc(GetProcessHeap(), 0, (want * 2 + 1) * sizeof *t_copy) : NULL;
         t_room = t_copy ? want : 0;
         SetLastError(err);
     }
@@ -110,7 +110,7 @@ struct task { void **first; unsigned n; };
 static __thread struct task *t_task;
 static __thread unsigned t_tasks, t_count, t_next;   // room, lists sorted, lists met
 
-void sort_thread_exit(void) {   // DLL_THREAD_DETACH
+extern "C" void sort_thread_exit(void) {   // DLL_THREAD_DETACH
     if (t_copy) HeapFree(GetProcessHeap(), 0, t_copy);
     if (t_task) HeapFree(GetProcessHeap(), 0, t_task);
     t_copy = NULL, t_room = 0, t_task = NULL, t_tasks = t_count = 0;
@@ -148,11 +148,11 @@ static int redirect(struct site *sort, struct site *const *caller, const uint8_t
 
 // 1: both sorts; 2: one of them (each is right alone); 0: none
 static int g_draw_in;
-int sort_install(void) {
+extern "C" int sort_install(void) {
     static struct site *const draw[] = {&S_soldier}, *const list[] = {&S_list_a, &S_list_b, &S_list_c, &S_list_d};
     static const uint8_t draw_at[] = {0x3D}, list_at[] = {0x2E, 0x2E, 0x2A, 0x2E};
-    g_draw_in = redirect(&S_draw_sort, draw, draw_at, 1, draw_sort, "draw-list sort");
-    int n = g_draw_in + redirect(&S_list_sort, list, list_at, 4, list_sort, "render-list sort (+0x44/+0x40)");
+    g_draw_in = redirect(&S_draw_sort, draw, draw_at, 1, (void *)draw_sort, "draw-list sort");
+    int n = g_draw_in + redirect(&S_list_sort, list, list_at, 4, (void *)list_sort, "render-list sort (+0x44/+0x40)");
     return n == 2 ? 1 : n ? 2 : 0;
 }
 
@@ -203,7 +203,7 @@ static void sort_lists(uint8_t **mesh, unsigned meshes) {
     while (g_looking) YieldProcessor();   // a helper that woke late is still looking at the last node's numbers
     if (meshes * PASSES > t_tasks) {
         if (t_task) HeapFree(GetProcessHeap(), 0, t_task);
-        t_tasks = (t_task = HeapAlloc(GetProcessHeap(), 0, meshes * PASSES * 2 * sizeof *t_task)) ? meshes * PASSES * 2 : 0;
+        t_tasks = (t_task = (struct task *)HeapAlloc(GetProcessHeap(), 0, meshes * PASSES * 2 * sizeof *t_task)) ? meshes * PASSES * 2 : 0;
     }
     unsigned lists = 0, items = 0;
     for (unsigned pass = 0; t_tasks && pass < PASSES; pass++)   // the game's loop order: pass by pass, mesh by mesh
@@ -227,7 +227,7 @@ static void sort_lists(uint8_t **mesh, unsigned meshes) {
             g_running++;
         }
         if (g_running) {
-            g_task = t_task, g_next = 0, g_left = (LONG)lists;
+            g_task = t_task, (void)(g_next = 0), (void)(g_left = (LONG)lists);
             InterlockedExchange(&g_open, (LONG)lists);
             ReleaseSemaphore(g_wake, g_running, NULL);
             take_lists();
@@ -248,7 +248,7 @@ static void __cdecl mesh_sort(void **first, void **last, int ideal, void *pred) 
 }
 
 // Needs the draw-list sort above (sort_install first).
-int parsort_install(void) {
+extern "C" int parsort_install(void) {
     static const char what[] = "soldier draw lists on several threads";
     if (!g_draw_in) return say("%s: not installed (it needs the draw-list sort)", what), 0;
     uint8_t *block = site(&S_block), *soldier = site(&S_soldier), *merge = site(&S_merge), *rest = site(&S_merge_rest);
@@ -258,8 +258,8 @@ int parsort_install(void) {
     GetSystemInfo(&si);   // the game's own threads keep theirs: one helper from 8 logical processors, three from 16
     g_helpers = si.dwNumberOfProcessors >= 16 ? 3 : si.dwNumberOfProcessors >= 12 ? 2 : si.dwNumberOfProcessors >= 8;
     if (!g_helpers) return say("%s: left out (fewer than 8 logical processors)", what), 0;
-    g_soldier = soldier, g_merge = (void *)merge, g_mesh_sort = call_target(block + 0x48);
-    call_to(block + 0x48, mesh_sort);
+    g_soldier = soldier, g_merge = (void (__thiscall *)(void *))merge, g_mesh_sort = (void (__cdecl *)(void **, void **, int, void *))call_target(block + 0x48);
+    call_to(block + 0x48, (const void *)mesh_sort);
     say("soldier draw lists sorted on %d threads (the main thread + %d helpers)", g_helpers + 1, g_helpers);
     return 1;
 }
